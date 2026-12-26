@@ -32,6 +32,15 @@ template <class T> static T Read(uintptr_t a, T def = T()) {
 // ---------------------------------------------------------------- pengaturan
 static HMODULE g_self;
 static uintptr_t g_samp;
+// catatan diagnosa: KillFX.log di folder yang sama dengan KillFX.asi
+static void Log(const char* text, unsigned value = 0) {
+    char path[MAX_PATH + 8];
+    DWORD n = GetModuleFileNameA(g_self, path, MAX_PATH);
+    char* slash = n ? strrchr(path, '\\') : NULL;
+    strcpy(slash ? slash + 1 : path, "KillFX.log");
+    FILE* f = fopen(path, "a");
+    if (f) { fprintf(f, "%s 0x%X\n", text, value); fclose(f); }
+}
 static char g_dir[MAX_PATH], g_nick[25];
 static int g_testKey = VK_END, g_menuKey = VK_INSERT;
 static const int STYLES = 8;
@@ -1341,7 +1350,7 @@ static void ShowMenu(bool on) {
 }
 static void HandleKeys(bool focus) {
     bool m = Pressed('M', focus);
-    if (m && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) ShowMenu(!g_menu);
+    if (m && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) { ShowMenu(!g_menu); Log("5. Ctrl+M terbaca, menu =", g_menu); }
     if (Pressed(g_testKey, focus)) Test();
 }
 // Ctrl + 1..6 memulai emote; bergerak atau menembak membatalkannya
@@ -1655,6 +1664,8 @@ static void HookWorld() {
 
 static void Render(IDirect3DDevice9* dev) {
     g_mainDev = dev;
+    static bool logged;
+    if (!logged) { logged = true; Log("4. frame pertama digambar"); }
     static DWORD last = GetTickCount();
     DWORD now = GetTickCount();
     float dt = (now - last) / 1000.0f;
@@ -1680,7 +1691,11 @@ static void Render(IDirect3DDevice9* dev) {
     }
     if (!any && !g_menu && !(AuraReady() && !g_worldHook)) return;
 
-    if (!MakeTextures(dev) || !MakeFont(dev)) return;
+    if (!MakeTextures(dev) || !MakeFont(dev)) {
+        static bool failed;
+        if (!failed) { failed = true; Log("GAGAL: tekstur atau font tidak bisa dibuat"); }
+        return;
+    }
     IDirect3DStateBlock9* state = NULL;
     if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &state))) return;
     IDirect3DSurface9 *oldRt = NULL, *back = NULL;
@@ -1729,9 +1744,11 @@ static void Patch(void** slot, void* fn) {
 }
 
 static DWORD WINAPI Init(LPVOID) {
+    Log("1. KillFX.asi termuat");
     while (!(g_samp = (uintptr_t)GetModuleHandleA("samp.dll"))) Sleep(200);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(g_samp + ((IMAGE_DOS_HEADER*)g_samp)->e_lfanew);
-    if (nt->OptionalHeader.AddressOfEntryPoint != 0x31DF13) return 0;   // bukan 0.3.7 R1
+    Log("2. samp.dll ditemukan, entry point", nt->OptionalHeader.AddressOfEntryPoint);
+    if (nt->OptionalHeader.AddressOfEntryPoint != 0x31DF13) { Log("BERHENTI: bukan SA-MP 0.3.7 R1"); return 0; }
     while (!Read<uintptr_t>(g_samp + 0x21A0EC) || !Read<uintptr_t>(0xC97C28)) Sleep(200);
     Sleep(1000);
     LoadConfig();
@@ -1739,6 +1756,7 @@ static DWORD WINAPI Init(LPVOID) {
     void** slot = *(void***)Read<uintptr_t>(0xC97C28) + 17;            // Present
     g_present = (Present_t)*slot;
     Patch(slot, (void*)HookPresent);
+    Log("3. hook tampilan terpasang");
     for (;;) {                              // pasang lagi jika D3D mengembalikan vtable
         Sleep(1000);
         if (*slot == (void*)g_present) Patch(slot, (void*)HookPresent);
