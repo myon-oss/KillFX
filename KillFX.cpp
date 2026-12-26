@@ -31,12 +31,12 @@ static int g_testKey = VK_END, g_menuKey = VK_INSERT;
 static const int STYLES = 16;
 static std::vector<uint8_t> g_wav[SOUNDS][4];
 static const int SOUND_MAX = SOUNDS + 3;       // OFF, OTOMATIS, ACAK, daftar, FILE
-enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_N };
-static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1 };
-static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0 };
-static const int OPT_MAX[O_N] = { 1, STYLES, 6, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1 };
-static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1 };
-static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN" };
+enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_N };
+static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1, 30, 100, 0 };
+static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0 };
+static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6 };
+static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1 };
+static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "AURA" };
 static const char* STYLE_NAME[STYLES + 1] = { "KRISTAL", "PETIR", "API NERAKA", "LUBANG HITAM", "SAYAP MALAIKAT", "KEMBANG API", "PEDANG LANGIT", "BADAI ES", "IBLIS LAVA", "UFO CULIK",
     "METEOR", "TORNADO", "PALU RAKSASA", "GURITA LAUT", "MATRIX", "KUBURAN", "ACAK" };
 static const char* SOUND_NAME[SOUND_MAX + 1] = { "OFF", "OTOMATIS", "ACAK", "KRISTAL", "PETIR", "API", "SEDOTAN VOID", "MALAIKAT",
@@ -493,7 +493,12 @@ static void Flush() {
 static void Use(int tex) {
     if (tex != g_cur || g_batch.size() > 9000) { Flush(); g_cur = tex; }
 }
+static float g_bright = 1;                  // pengali alfa untuk lapisan cahaya
 static void Put(float x, float y, DWORD c, float u, float v) {
+    if (g_bright != 1) {
+        float a = (c >> 24) * g_bright;
+        c = (c & 0xFFFFFF) | ((DWORD)(a > 255 ? 255 : a) << 24);
+    }
     Vtx p = { x, y, g_z, 1, c, u, v };
     g_batch.push_back(p);
 }
@@ -566,6 +571,7 @@ static void Tri3D(const Vec3& a, const Vec3& b, const Vec3& c, DWORD ca, DWORD c
 }
 static void Blend(bool glow) {
     Flush();
+    g_bright = glow ? g_opt[O_BRIGHT] / 100.0f : 1;
     g_dev->SetRenderState(D3DRS_DESTBLEND, glow ? D3DBLEND_ONE : D3DBLEND_INVSRCALPHA);
 }
 static void Ring(const Vec3& c, float rad, float w, DWORD col) {
@@ -1057,7 +1063,19 @@ static bool g_menu;
 static bool g_worldHook;
 static int g_sel;
 
-static DWORD FxColor(const Effect& e) { return g_opt[O_COLOR] ? COLOR_VAL[g_opt[O_COLOR]] : STYLE_COLOR[e.style]; }
+static DWORD Hue(float h) {
+    h = fmodf(h, 360.0f) / 60;
+    float c[3];
+    static const float off[3] = { 0, 4, 2 };
+    for (int i = 0; i < 3; i++) c[i] = Clamp1(fabsf(fmodf(h + off[i], 6.0f) - 3) - 1);
+    return ((DWORD)(60 + c[0] * 195) << 16) | ((DWORD)(60 + c[1] * 195) << 8) | (DWORD)(60 + c[2] * 195);
+}
+static DWORD Tint(DWORD original) {
+    if (g_opt[O_COLOR] == 1) return Hue((float)g_opt[O_HUE]);
+    if (g_opt[O_COLOR] == 2) return Hue(GetTickCount() % 3600 / 10.0f);
+    return original;
+}
+static DWORD FxColor(const Effect& e) { return Tint(STYLE_COLOR[e.style]); }
 
 static void DrawHud(const Effect& e, float sw, float sh) {
     const float t = e.age * 100.0f / g_opt[O_TIME];
@@ -1076,26 +1094,6 @@ static void DrawHud(const Effect& e, float sw, float sh) {
     Text(TITLES[e.level], cx + px * 0.6f, y + px * 0.6f, px, Col(color, a * 0.6f));
     Text(TITLES[e.level], cx, y, px, Col(0xFFFFFF, a));
     Text(e.victim, cx, y + px * 10, sh / 360.0f, Col(color, a));
-}
-
-static void DrawMenu(float sw, float sh) {
-    float px = sh / 400.0f, row = px * 12, w = px * 230, x = sw * 0.04f, y = sh * 0.2f;
-    Rect(x, y, w, row * (O_N + 4), Col(0x101420, 0.9f), Col(0x05070C, 0.9f));
-    Text("KILLFX MENU", x + w / 2, y + row * 0.5f, px * 1.5f, Col(0x00D8FF, 1));
-    for (int i = 0; i < O_N; i++) {
-        float ry = y + row * (i + 2);
-        if (i == g_sel) Rect(x, ry - px * 2, w, row, Col(0x2060C0, 0.8f), Col(0x103060, 0.8f));
-        char val[32];
-        if (i == O_STYLE) snprintf(val, sizeof(val), "< %s >", STYLE_NAME[g_opt[i]]);
-        else if (i == O_SOUND) snprintf(val, sizeof(val), "< %s >", SOUND_NAME[g_opt[i]]);
-        else if (i == O_COLOR) snprintf(val, sizeof(val), "< %s >", COLOR_NAME[g_opt[i]]);
-        else if (OPT_MAX[i] == 1) snprintf(val, sizeof(val), "< %s >", g_opt[i] ? "ON" : "OFF");
-        else snprintf(val, sizeof(val), "< %d >", g_opt[i]);
-        Text(OPT_NAME[i], x + w * 0.27f, ry, px, Col(0xFFFFFF, 1));
-        Text(val, x + w * 0.73f, ry, px, Col(0xFFD860, 1));
-    }
-    Text("PANAH - ENTER TES - INSERT TUTUP", x + w / 2, y + row * (O_N + 2.4f), px * 0.8f, Col(0x90A0B0, 1));
-    Text(g_worldHook ? "MODE 3D DUNIA" : "MODE LAYAR", x + w / 2, y + row * (O_N + 3.3f), px * 0.8f, Col(g_worldHook ? 0x60FF60 : 0xFF6060, 1));
 }
 
 static bool Pressed(int key, bool focus) {
@@ -1123,23 +1121,278 @@ static void Test() {
     if (g_spawnPed < 0) g_spawnPed = PoolIndex(LocalPed());   // tidak ada orang: pakai skin sendiri
     Spawn("PLAYER TEST", p, false);
 }
-static void HandleKeys(bool focus) {
-    if (Pressed(g_menuKey, focus)) { g_menu = !g_menu; if (!g_menu) SaveConfig(); }
-    if (Pressed(g_testKey, focus)) Test();
-    bool up = Pressed(VK_UP, focus), down = Pressed(VK_DOWN, focus);
-    bool left = Pressed(VK_LEFT, focus), right = Pressed(VK_RIGHT, focus), ok = Pressed(VK_RETURN, focus);
-    if (!g_menu) return;
-    if (up) g_sel = (g_sel + O_N - 1) % O_N;
-    if (down) g_sel = (g_sel + 1) % O_N;
-    if (left || right) {
-        int v = g_opt[g_sel] + (right ? OPT_STEP[g_sel] : -OPT_STEP[g_sel]);
-        if (v > OPT_MAX[g_sel]) v = OPT_MIN[g_sel];
-        if (v < OPT_MIN[g_sel]) v = OPT_MAX[g_sel];
-        g_opt[g_sel] = v;
-        if (g_sel == O_VOL) ClearSounds();
-        SaveConfig();
+// ---------------------------------------------------------------- aura senjata
+static const char* AURA_NAME[7] = { "MATI", "BARA API", "ALIRAN PETIR", "KABUT ES", "PRISMA", "SERBUK EMAS", "ORBIT VOID" };
+static const DWORD AURA_COL[7] = { 0, 0xFF7018, 0x60A0FF, 0xA0F0FF, 0xFF40FF, 0xFFC830, 0x9040FF };
+
+// titik di sepanjang a -> b, dipakai di tangan (dunia) dan di preview (layar)
+static void AuraShape(int kind, float t, DWORD col, void (*dot)(float, float, float, float, DWORD, int)) {
+    for (int i = 0; i < 26; i++) {
+        float k = fmodf(t * 0.9f + i * 0.137f, 1.0f), u = (i % 13) / 12.0f, a = i * 2.4f + t * 5;
+        float x = u, y = 0, z = 0, size = 0.05f, al = 1 - k;
+        DWORD c = col;
+        int tex = TX_GLOW;
+        if (kind == 1) { z = k * 0.22f; y = sinf(a) * 0.04f; size = 0.085f * (1 - k); tex = TX_SMOKE; if (k < 0.3f) c = 0xFFE070; }
+        else if (kind == 2) { y = sinf(floorf(t * 18) * 7 + i * 13) * 0.07f; z = cosf(floorf(t * 18) * 5 + i * 9) * 0.07f; size = 0.035f; al = 0.9f; tex = TX_STAR; }
+        else if (kind == 3) { z = -k * 0.18f + 0.04f; y = sinf(a) * 0.06f; size = 0.06f; if (i % 3 == 0) { c = 0xFFFFFF; tex = TX_STAR; } }
+        else if (kind == 4) { y = cosf(u * 9 - t * 7) * 0.09f; z = sinf(u * 9 - t * 7) * 0.09f; c = Hue(u * 300 + t * 200); size = 0.06f; al = 0.9f; }
+        else if (kind == 5) { y = sinf(a) * 0.1f * k; z = cosf(a * 1.7f) * 0.1f * k; size = 0.045f * (1 - k) + 0.01f; tex = i % 2 ? TX_STAR : TX_GLOW; }
+        else { x = 0.5f + cosf(a * 0.6f) * 0.55f; y = sinf(a * 0.6f) * 0.13f; z = sinf(a * 1.3f) * 0.09f; size = 0.05f; al = 0.85f; if (i % 4 == 0) c = 0xFFFFFF; }
+        dot(x, y, z, size, Col(c, al), tex);
     }
-    if (ok) Test();
+}
+static Vec3 g_gunA, g_gunDir, g_gunSide;
+static void WorldDot(float x, float y, float z, float size, DWORD c, int tex) {
+    Sprite(V(g_gunA.x + g_gunDir.x * x * 0.42f + g_gunSide.x * y, g_gunA.y + g_gunDir.y * x * 0.42f + g_gunSide.y * y,
+             g_gunA.z + g_gunDir.z * x * 0.42f + z), size, c, tex, 0);
+}
+static bool AuraReady() {
+    uintptr_t me = LocalPed();
+    if (!g_opt[O_AURA] || !me || !g_opt[O_ON]) return false;
+    int slot = Read<BYTE>(me + 0x718);
+    return slot >= 0 && slot < 13 && Read<int>(me + 0x5A0 + slot * 0x1C) > 0;    // memegang senjata
+}
+static void DrawAura() {
+    if (!AuraReady()) return;
+    uintptr_t me = LocalPed();
+    Vec3 wrist, elbow, root;
+    ((void(__thiscall*)(void*, Vec3&, unsigned, bool))0x5E4280)((void*)me, wrist, 24, false);
+    ((void(__thiscall*)(void*, Vec3&, unsigned, bool))0x5E4280)((void*)me, elbow, 23, false);
+    if (!EntityPos(me, root) || fabsf(wrist.x - root.x) > 3 || fabsf(wrist.y - root.y) > 3) return;
+    float dx = wrist.x - elbow.x, dy = wrist.y - elbow.y, dz = wrist.z - elbow.z, len = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (len < 0.01f) return;
+    g_gunDir = V(dx / len, dy / len, dz / len);
+    g_gunSide = V(-g_gunDir.y, g_gunDir.x, 0);
+    g_gunA = V(wrist.x + g_gunDir.x * 0.08f, wrist.y + g_gunDir.y * 0.08f, wrist.z + g_gunDir.z * 0.08f + 0.04f);
+    g_scale = 1;
+    g_origin = g_gunA;
+    g_origin.z += 0.98f;                                                        // agar skala tidak menggeser titik
+    AuraShape(g_opt[O_AURA], GetTickCount() % 100000 / 1000.0f, Tint(AURA_COL[g_opt[O_AURA]]), WorldDot);
+}
+
+// ---------------------------------------------------------------- menu (mouse)
+static float g_mx, g_my, g_u = 1;           // posisi kursor dan satuan ukuran
+static bool g_click, g_held;
+static int g_tab;
+
+static void ShowMenu(bool on) {
+    g_menu = on;
+    uintptr_t misc = Read<uintptr_t>(g_samp + 0x21A10C);
+    if (misc) {                             // kursor SA-MP: kamera dan tembakan ikut terkunci
+        ((void(__thiscall*)(void*, int, BOOL))(g_samp + 0x9BD30))((void*)misc, on ? 3 : 0, FALSE);
+        if (!on) ((void(__thiscall*)(void*))(g_samp + 0x9BC10))((void*)misc);
+    }
+    if (!on) SaveConfig();
+}
+static void HandleKeys(bool focus) {
+    bool m = Pressed('M', focus);
+    if (m && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) ShowMenu(!g_menu);
+    if (Pressed(g_testKey, focus)) Test();
+}
+static void Mouse(float sw, float sh, bool focus) {
+    HWND wnd = GetForegroundWindow();
+    POINT p = { 0, 0 };
+    RECT r = { 0, 0, 0, 0 };
+    if (focus && GetCursorPos(&p) && ScreenToClient(wnd, &p) && GetClientRect(wnd, &r) && r.right > 0 && r.bottom > 0) {
+        g_mx = p.x * sw / r.right;
+        g_my = p.y * sh / r.bottom;
+    }
+    bool down = focus && (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
+    g_click = down && !g_held;
+    g_held = down;
+}
+
+static bool Over(float x, float y, float w, float h) { return g_mx >= x && g_mx < x + w && g_my >= y && g_my < y + h; }
+static void Round(float x, float y, float w, float h, float r, DWORD top, DWORD bottom) {
+    Rect(x + r, y, w - 2 * r, r, top, top);
+    Rect(x, y + r, w, h - 2 * r, top, bottom);
+    Rect(x + r, y + h - r, w - 2 * r, r, bottom, bottom);
+    for (int c = 0; c < 4; c++) {
+        float cx = c == 0 || c == 3 ? x + r : x + w - r, cy = c < 2 ? y + r : y + h - r;
+        DWORD col = c < 2 ? top : bottom;
+        float base = c == 0 ? 3.14159f : c == 1 ? 4.71239f : c == 2 ? 0 : 1.5708f;
+        for (int i = 0; i < 5; i++) {
+            float a = base + i * 0.31416f, b = a + 0.31416f;
+            Tri(cx, cy, cx + cosf(a) * r, cy + sinf(a) * r, cx + cosf(b) * r, cy + sinf(b) * r, col, col, col);
+        }
+    }
+}
+static float TextW(const char* s, float px) { return (strlen(s) * 6 - 1) * px; }
+static void Label(const char* s, float x, float y, float px, DWORD c) { Text(s, x + TextW(s, px) / 2, y, px, c); }
+
+static bool Button(const char* label, float x, float y, float w, float h, bool active) {
+    bool hover = Over(x, y, w, h);
+    if (active) Round(x, y, w, h, g_u * 5, Col(0xFF7A30, 1), Col(0xE0307A, 1));
+    else Round(x, y, w, h, g_u * 5, Col(hover ? 0x2C3858 : 0x1A2238, 0.97f), Col(hover ? 0x222C46 : 0x141A2C, 0.97f));
+    float px = g_u * 1.05f;
+    if (TextW(label, px) > w - g_u * 6) px = (w - g_u * 6) / (strlen(label) * 6.0f);
+    Text(label, x + w / 2, y + h / 2 - px * 3.5f, px, Col(active || hover ? 0xFFFFFF : 0xB8C4DC, 1));
+    return hover && g_click;
+}
+static void Toggle(const char* label, int opt, float x, float y, float w) {
+    float h = g_u * 18, sw2 = g_u * 30;
+    Label(label, x, y + g_u * 5, g_u * 1.1f, Col(0xD8E0F0, 1));
+    float bx = x + w - sw2;
+    Round(bx, y, sw2, h, h / 2, Col(g_opt[opt] ? 0xFF6A40 : 0x303A55, 1), Col(g_opt[opt] ? 0xE0307A : 0x283048, 1));
+    Round(bx + (g_opt[opt] ? sw2 - h + g_u * 2 : g_u * 2), y + g_u * 2, h - g_u * 4, h - g_u * 4, (h - g_u * 4) / 2, Col(0xFFFFFF, 1), Col(0xD0D8F0, 1));
+    if (Over(x, y, w, h) && g_click) g_opt[opt] = !g_opt[opt];
+}
+static void Slider(const char* label, int opt, float x, float y, float w, bool rainbow) {
+    float ky = y + g_u * 14, h = g_u * 6;
+    char val[16];
+    snprintf(val, sizeof(val), "%d", g_opt[opt]);
+    Label(label, x, y, g_u, Col(0x98A8C8, 1));
+    Label(val, x + w - TextW(val, g_u), y, g_u, Col(0xFFFFFF, 1));
+    float k = (float)(g_opt[opt] - OPT_MIN[opt]) / (OPT_MAX[opt] - OPT_MIN[opt]);
+    if (rainbow)
+        for (int i = 0; i < 36; i++) Rect(x + w * i / 36, ky, w / 36 + 1, h, Col(Hue(i * 10.0f), 1), Col(Hue(i * 10.0f), 1));
+    else {
+        Rect(x, ky, w, h, Col(0x283048, 1), Col(0x283048, 1));
+        Rect(x, ky, w * k, h, Col(0xFF7A30, 1), Col(0xE0307A, 1));
+    }
+    Round(x + w * k - g_u * 5, ky - g_u * 3, g_u * 10, h + g_u * 6, g_u * 5, Col(0xFFFFFF, 1), Col(0xC8D0E8, 1));
+    if (g_held && Over(x - g_u * 6, ky - g_u * 6, w + g_u * 12, h + g_u * 12))
+        g_opt[opt] = OPT_MIN[opt] + (int)(Clamp1((g_mx - x) / w) * (OPT_MAX[opt] - OPT_MIN[opt]) + 0.5f);
+}
+
+// preview 3D berputar dari model yang sama dengan efeknya
+static float g_pvX, g_pvY, g_pvS;
+static void PreviewDot(float x, float y, float z, float size, DWORD c, int tex) {
+    float r = size * g_pvS * 1.6f, cx = g_pvX + (x - 0.5f) * g_pvS * 0.62f + y * g_pvS * 0.3f, cy = g_pvY - z * g_pvS * 0.9f;
+    float q[8] = { cx - r, cy - r, cx + r, cy - r, cx - r, cy + r, cx + r, cy + r };
+    Quad(tex, q, c, 0, 1);
+}
+static void Glow2D(float x, float y, float r, DWORD c, int tex) {
+    float q[8] = { x - r, y - r, x + r, y - r, x - r, y + r, x + r, y + r };
+    Quad(tex, q, c, 0, 1);
+}
+static void PreviewMesh(float cx, float cy, float unit, float midZ, float spin) {
+    g_tris.clear();
+    float cs = cosf(spin), sn = sinf(spin);
+    for (size_t i = 0; i < g_mesh.size(); i++) {
+        STri t;
+        t.d = 0;
+        for (int k = 0; k < 3; k++) {
+            P3 p = g_mesh[i].p[k];
+            float x = p.x * cs - p.y * sn, y = p.x * sn + p.y * cs, z = p.z - midZ;
+            float f = 12.0f / (12.0f + y);
+            t.x[k] = cx + x * unit * f;
+            t.y[k] = cy - (z + y * 0.18f) * unit * f;
+            t.z[k] = 0;
+            t.d += y;
+            t.c[k] = g_mesh[i].c[k];
+        }
+        g_tris.push_back(t);
+    }
+    std::sort(g_tris.begin(), g_tris.end(), Farther);
+    for (size_t i = 0; i < g_tris.size(); i++) {
+        const STri& t = g_tris[i];
+        Tri(t.x[0], t.y[0], t.x[1], t.y[1], t.x[2], t.y[2], t.c[0], t.c[1], t.c[2]);
+    }
+}
+static void Preview(float x, float y, float w, float h) {
+    const float t = GetTickCount() % 100000 / 1000.0f, spin = sinf(t * 0.7f) * 0.9f;
+    float cx = x + w / 2, cy = y + h / 2, u = h / 7.0f;
+    Round(x, y, w, h, g_u * 8, Col(0x0A0E1C, 1), Col(0x1C1430, 1));
+    g_mesh.clear();
+    if (g_tab == 1) {                       // aura: pistol sederhana
+        int a = g_opt[O_AURA];
+        g_pvX = cx; g_pvY = cy; g_pvS = w * 0.8f;
+        Rect(cx - w * 0.26f, cy - h * 0.06f, w * 0.52f, h * 0.11f, Col(0x8890A8, 1), Col(0x3A4058, 1));
+        Tri(cx - w * 0.22f, cy + h * 0.05f, cx - w * 0.07f, cy + h * 0.05f, cx - w * 0.27f, cy + h * 0.3f, Col(0x50586C, 1), Col(0x50586C, 1), Col(0x2A3044, 1));
+        Tri(cx - w * 0.07f, cy + h * 0.05f, cx - w * 0.14f, cy + h * 0.33f, cx - w * 0.27f, cy + h * 0.3f, Col(0x50586C, 1), Col(0x2A3044, 1), Col(0x2A3044, 1));
+        if (a) { Blend(true); AuraShape(a, t, Tint(AURA_COL[a]), PreviewDot); Blend(false); }
+        return;
+    }
+    int style = g_opt[O_STYLE] >= STYLES ? ((int)(t / 1.5f)) % STYLES : g_opt[O_STYLE];
+    DWORD col = Tint(STYLE_COLOR[style]);
+    Blend(true);
+    Glow2D(cx, cy + h * 0.32f, w * 0.42f, Col(col, 0.45f), TX_GLOW);
+    Blend(false);
+    float unit = u, mid = 0;
+    switch (style) {
+    case 0: case 7:
+        for (int i = 0; i < 9; i++) {
+            float a = i * 0.698f;
+            Crystal(g_mesh, P(cosf(a) * 0.6f, sinf(a) * 0.6f, 0), P(cosf(a) * 1.4f, sinf(a) * 1.4f, 1 + (i % 3) * 0.6f), 0.28f, style == 7 ? 0x80D8FF : 0xD060FF);
+        }
+        mid = 0.8f; unit = u * 1.5f; break;
+    case 4: AngelWings(g_mesh, P(0, 0, 0), 1, sinf(t * 4) * 0.25f); mid = 0.7f; unit = u * 1.2f; break;
+    case 6: Sword(g_mesh, P(0, 0, 0)); mid = 1.6f; unit = u * 1.7f; break;
+    case 8: Demon(g_mesh, P(0, 0, 0), P(-1.3f, -0.6f, 0.2f), P(1.3f, -0.6f, 0.2f), t); mid = 0.6f; unit = u * 1.05f; break;
+    case 9: Ufo(g_mesh, P(0, 0, 0), t); unit = u * 1.5f; break;
+    case 10: Meteor(g_mesh, P(0, 0, 0), 1.2f, t * 2); unit = u * 2; break;
+    case 11: Rocks(t, 14, 1.3f, 2.6f, 0.2f); mid = 0.7f; unit = u * 1.5f; break;
+    case 12: Hammer(g_mesh, P(0.3f, 0, 1.6f), P(-1.8f, 0, 0)); mid = 0.9f; unit = u * 1.4f; break;
+    case 13: Octopus(g_mesh, t, 1); mid = 0.9f; unit = u * 1.3f; break;
+    case 15: Tombstone(g_mesh, 1); mid = 0.8f; unit = u * 2.3f; break;
+    case 3: Ball(g_mesh, P(0, 0, 0), 0.8f, 0.8f, 0.8f, 0x000000, 0, true, 0, 20); unit = u * 1.6f; break;
+    default: break;
+    }
+    PreviewMesh(cx, cy, unit, mid, spin);
+    Blend(true);
+    for (int i = 0; i < 46; i++) {          // partikel khas efek
+        float k = fmodf(t * 0.6f + i * 0.0917f, 1.0f), a = i * 2.4f + t;
+        float px2 = cx + cosf(a) * w * 0.34f * (style == 3 ? 1 - k : 0.4f + k * 0.6f);
+        float py2 = style == 2 || style == 14 ? y + h * (style == 2 ? 0.88f - k * 0.7f : 0.1f + k * 0.8f) : cy + sinf(a) * h * 0.28f * (style == 3 ? 0.4f * (1 - k) : k);
+        if (style == 1) { px2 = cx + sinf(floorf(t * 12) * 3 + i * 7.1f) * w * 0.07f; py2 = y + h * (0.08f + i * 0.018f); }
+        Glow2D(px2, py2, g_u * (style == 2 ? 9 : 4) * (1 - k * 0.6f), Col(col, 1 - k), i % 3 ? TX_GLOW : TX_STAR);
+    }
+    Blend(false);
+}
+
+static void DrawMenu(float sw, float sh, bool focus) {
+    Mouse(sw, sh, focus);
+    g_u = sh / 480.0f;
+    const float u = g_u, W = u * 520, H = u * 360;
+    const float X = u * 24 + W < sw ? u * 24 : 0, Y = (sh - H) / 2;
+    Round(X - u * 2, Y - u * 2, W + u * 4, H + u * 4, u * 12, Col(0xFF7A30, 0.8f), Col(0xE0307A, 0.8f));
+    Round(X, Y, W, H, u * 10, Col(0x121828, 0.98f), Col(0x0A0E1A, 0.98f));
+    Label("KILLFX", X + u * 14, Y + u * 12, u * 2.6f, Col(0xFF8A40, 1));
+    Label("STUDIO", X + u * 14, Y + u * 34, u * 1.1f, Col(0x8898B8, 1));
+    static const char* TABS[3] = { "KILL EFEK", "AURA SENJATA", "PENGATURAN" };
+    for (int i = 0; i < 3; i++)
+        if (Button(TABS[i], X + u * (130 + i * 115), Y + u * 14, u * 108, u * 24, g_tab == i)) g_tab = i;
+    if (Button("X", X + W - u * 30, Y + u * 14, u * 20, u * 24, false)) { ShowMenu(false); return; }
+
+    const float lx = X + u * 14, ly = Y + u * 56, lw = u * 290;
+    if (g_tab == 0) {
+        for (int i = 0; i <= STYLES; i++)
+            if (Button(STYLE_NAME[i], lx + (i % 2) * u * 147, ly + (i / 2) * u * 25, u * 143, u * 22, g_opt[O_STYLE] == i)) g_opt[O_STYLE] = i;
+    } else if (g_tab == 1) {
+        for (int i = 0; i < 7; i++)
+            if (Button(AURA_NAME[i], lx, ly + i * u * 30, lw, u * 26, g_opt[O_AURA] == i)) g_opt[O_AURA] = i;
+        Label("AKTIF SAAT MEMEGANG SENJATA", lx, ly + u * 222, u, Col(0x7888A8, 1));
+    } else {
+        static const int TOG[8] = { O_ON, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_SOUND, O_SOUND };
+        static const char* TOGN[6] = { "PLUGIN AKTIF", "KILATAN LAYAR", "TEKS KILL", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN" };
+        for (int i = 0; i < 6; i++) Toggle(TOGN[i], TOG[i], lx, ly + i * u * 26, lw);
+        Label("SUARA", lx, ly + u * 164, u, Col(0x98A8C8, 1));
+        if (Button("<", lx, ly + u * 176, u * 28, u * 22, false)) g_opt[O_SOUND] = (g_opt[O_SOUND] + SOUND_MAX) % (SOUND_MAX + 1);
+        Button(SOUND_NAME[g_opt[O_SOUND]], lx + u * 32, ly + u * 176, lw - u * 64, u * 22, false);
+        if (Button(">", lx + lw - u * 28, ly + u * 176, u * 28, u * 22, false)) g_opt[O_SOUND] = (g_opt[O_SOUND] + 1) % (SOUND_MAX + 1);
+        int vol = g_opt[O_VOL];
+        Slider("VOLUME", O_VOL, lx, ly + u * 208, lw, false);
+        if (vol != g_opt[O_VOL]) ClearSounds();
+        Slider("UKURAN", O_SIZE, lx, ly + u * 240, lw * 0.3f, false);
+        Slider("DURASI", O_TIME, lx + lw * 0.35f, ly + u * 240, lw * 0.3f, false);
+        Slider("PARTIKEL", O_COUNT, lx + lw * 0.7f, ly + u * 240, lw * 0.3f, false);
+    }
+
+    const float rx = X + u * 316, rw = W - u * 330;
+    Preview(rx, ly, rw, u * 160);
+    static const char* MODE[3] = { "ASLI", "WARNAKU", "PELANGI" };
+    for (int i = 0; i < 3; i++)
+        if (Button(MODE[i], rx + i * (rw / 3), ly + u * 168, rw / 3 - u * 3, u * 22, g_opt[O_COLOR] == i)) g_opt[O_COLOR] = i;
+    int hue = g_opt[O_HUE];
+    Slider("WARNA", O_HUE, rx, ly + u * 196, rw, true);
+    if (hue != g_opt[O_HUE]) g_opt[O_COLOR] = 1;
+    Slider("KECERAHAN", O_BRIGHT, rx, ly + u * 228, rw, false);
+    if (Button("TES SEKARANG", rx, ly + u * 260, rw, u * 28, true)) { ShowMenu(false); Test(); return; }
+    Label("CTRL M - BUKA TUTUP", X + u * 14, Y + H - u * 14, u * 0.9f, Col(0x687898, 1));
+    Text(g_worldHook ? "MODE 3D DUNIA" : "MODE LAYAR", X + W - u * 60, Y + H - u * 14, u * 0.9f, Col(g_worldHook ? 0x60E090 : 0xFF6060, 1));
+    // kursor
+    Tri(g_mx, g_my, g_mx + u * 12, g_my + u * 9, g_mx + u * 3, g_my + u * 15, Col(0xFFFFFF, 1), Col(0xFF8A40, 1), Col(0xFF8A40, 1));
 }
 
 static void SetStates(IDirect3DDevice9* dev) {
@@ -1182,6 +1435,8 @@ static IDirect3DDevice9* g_mainDev;
 static void DrawEffects() {
     Blend(true);
     for (int i = 0; i < 6; i++) if (g_fx[i].on) DrawWorld(g_fx[i], FxColor(g_fx[i]));
+    Blend(true);
+    DrawAura();
     Flush();
 }
 // dipanggil setelah game menggambar dunia: depth buffer asli membuat orang dan tembok menutupi efek
@@ -1191,7 +1446,7 @@ static void RenderWorld() {
     bool any = false;
     for (int i = 0; i < 6; i++) any = any || g_fx[i].on;
     float sh = (float)Read<int>(0xC17048);
-    if (!any || sh <= 0 || !MakeTextures(dev)) return;
+    if ((!any && !AuraReady()) || sh <= 0 || !MakeTextures(dev)) return;
     uintptr_t cam = Read<uintptr_t>(0xC1703C);          // Scene.m_pRwCamera
     float n = Read<float>(cam + 0x80), f = Read<float>(cam + 0x84);
     if (n > 0.01f && n < 10 && f > n + 10) { g_near = n; g_far = f; }
@@ -1238,7 +1493,7 @@ static void Render(IDirect3DDevice9* dev) {
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
     bool focus = pid == GetCurrentProcessId();
-    if (focus) TrackTargets(sw, sh);
+    if (focus && !g_menu) TrackTargets(sw, sh);
     CheckKills();
     HandleKeys(focus);
 
@@ -1249,7 +1504,7 @@ static void Render(IDirect3DDevice9* dev) {
         if (g_fx[i].age > Life(g_fx[i].style) * g_opt[O_TIME] / 100.0f) { Release(g_fx[i]); g_fx[i].on = false; } else any = true;
     }
     UpdateNative();
-    if (!any && !g_menu) return;
+    if (!any && !g_menu && !(AuraReady() && !g_worldHook)) return;
 
     if (!MakeTextures(dev)) return;
     IDirect3DStateBlock9* state = NULL;
@@ -1271,7 +1526,7 @@ static void Render(IDirect3DDevice9* dev) {
     g_z = 0;
     Effect* newest = &g_fx[(g_next + 5) % 6];
     if (newest->on) DrawHud(*newest, sw, sh);
-    if (g_menu) DrawMenu(sw, sh);
+    if (g_menu) DrawMenu(sw, sh, focus);
 
     Flush();
     if (began) dev->EndScene();
