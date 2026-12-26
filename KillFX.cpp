@@ -2,6 +2,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#pragma comment(lib, "gdiplus.lib")
 #include <d3d9.h>
 #include <math.h>
 #include <stdio.h>
@@ -104,13 +107,15 @@ static bool Project(const Vec3& world, Vec3& scr, float& ppu) {
     return true;
 }
 
+static int g_spawnPed = -1, g_aimPed = -1, g_hitPed = -1;
 static Vec3 g_aimPos, g_hitPos;
 static DWORD g_aimTime, g_hitTime;
 
 static Vec3 VictimPos() {
     DWORD now = GetTickCount();
-    if (g_aimTime && now - g_aimTime < 4000) return g_aimPos;
-    if (g_hitTime && now - g_hitTime < 4000) return g_hitPos;
+    g_spawnPed = -1;
+    if (g_aimTime && now - g_aimTime < 4000) { g_spawnPed = g_aimPed; return g_aimPos; }
+    if (g_hitTime && now - g_hitTime < 4000) { g_spawnPed = g_hitPed; return g_hitPos; }
     Vec3 p = V(0, 0, 0);                    // cadangan: di depan kamera
     EntityPos(LocalPed(), p);
     uintptr_t cam = Read<uintptr_t>(0xB6F028 + 0x14);
@@ -122,7 +127,8 @@ static Vec3 VictimPos() {
 }
 
 // ---------------------------------------------------------------- efek
-struct Effect { bool on, needName; float age; Vec3 pos; int level, style; char victim[25]; unsigned fired; };
+struct Effect { bool on, needName; float age; Vec3 pos; int level, style; char victim[25]; unsigned fired;
+                int ped; BYTE flag; bool wasDead; Vec3 last; };
 static Effect g_fx[6];
 static int g_next, g_streak;
 static DWORD g_lastKill;
@@ -164,7 +170,9 @@ static void Spawn(const char* victim, const Vec3& pos, bool needName) {
     g_streak = (g_lastKill && now - g_lastKill < 8000) ? g_streak + 1 : 1;
     g_lastKill = now;
     Effect& e = g_fx[g_next++ % 6];
-    e.on = true; e.fired = 0; e.needName = needName; e.age = 0; e.pos = pos;
+    e.on = true; e.fired = 0;
+    e.ped = g_spawnPed; g_spawnPed = -1; e.wasDead = false; e.last = pos;
+    if (e.ped >= 0) e.flag = Read<uint8_t>(Read<uintptr_t>(Read<uintptr_t>(0xB74490) + 4) + e.ped); e.needName = needName; e.age = 0; e.pos = pos;
     e.level = g_streak > 4 ? 3 : g_streak - 1;
     e.style = g_opt[O_STYLE] >= STYLES ? (int)((now / 7) % STYLES) : g_opt[O_STYLE];
     snprintf(e.victim, sizeof(e.victim), "%s", victim);
@@ -199,15 +207,15 @@ static void TrackTargets(float sw, float sh) {
         if (dist > 200.0f * 200.0f) continue;
         if (justDied && g_opt[O_FAST] && g_touched[i] && now - g_touched[i] < 2000) {
             g_touched[i] = 0;
-            Spawn("", p, true);             // nama menyusul dari killfeed
+            g_spawnPed = i; Spawn("", p, true);   // nama menyusul dari killfeed
         }
         if (dead) continue;
         if (Read<uintptr_t>(ped + 0x764) == me && dist < nearest) {
-            nearest = dist; g_hitPos = p; g_hitTime = now;
+            nearest = dist; g_hitPos = p; g_hitTime = now; g_hitPed = i;
         }
         if (attacking && Project(p, s, ppu)) {
             float d = sqrtf((s.x - sw / 2) * (s.x - sw / 2) + (s.y - sh / 2) * (s.y - sh / 2));
-            if (d < best) { best = d; aimed = i; g_aimPos = p; g_aimTime = now; }
+            if (d < best) { best = d; aimed = i; g_aimPos = p; g_aimTime = now; g_aimPed = i; }
         }
     }
     if (aimed >= 0) g_touched[aimed] = now;
@@ -298,7 +306,7 @@ static void CheckKills() {
                     if (g_fx[k].on && g_fx[k].needName && g_fx[k].age < 3 && (!wait || g_fx[k].age > wait->age))
                         wait = &g_fx[k];
                 if (wait) { snprintf(wait->victim, sizeof(wait->victim), "%s", victim); wait->needName = false; }
-                else Spawn(victim, VictimPos(), false);
+                else { Vec3 at = VictimPos(); Spawn(victim, at, false); }
             }
         }
     }
@@ -313,6 +321,11 @@ static float g_sh = 720;
 enum { TX_WHITE, TX_GLOW, TX_SMOKE, TX_STAR, TX_N };
 static IDirect3DTexture9* g_tex[TX_N];
 static std::vector<Vtx> g_batch;
+enum { IM_IBLIS, IM_UFO, IM_GURITA, IM_PALU, IM_SAYAP, IM_N };
+static const char* IMG_NAME[IM_N] = { "iblis", "ufo", "gurita", "palu", "sayap" };
+static IDirect3DTexture9* g_img[IM_N];
+static float g_ratio[IM_N];                 // tinggi / lebar
+static char g_imgDir[MAX_PATH + 32];
 static int g_cur = TX_WHITE;
 
 static float Clamp1(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -330,6 +343,37 @@ static float Smooth(float x, float y) {
     return a + (b - a) * fy;
 }
 // tekstur dibuat lewat kode; pool MANAGED aman saat alt-tab
+static void LoadImages(IDirect3DDevice9* dev) {
+    static ULONG_PTR token;
+    if (!token) {
+        Gdiplus::GdiplusStartupInput in;
+        if (Gdiplus::GdiplusStartup(&token, &in, NULL) != Gdiplus::Ok) return;
+    }
+    for (int k = 0; k < IM_N; k++) {
+        char file[MAX_PATH + 64];
+        wchar_t wide[MAX_PATH + 64];
+        snprintf(file, sizeof(file), "%s%s.png", g_imgDir, IMG_NAME[k]);
+        g_img[k] = NULL;
+        if (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) continue;
+        MultiByteToWideChar(CP_ACP, 0, file, -1, wide, MAX_PATH + 64);
+        Gdiplus::Bitmap bmp(wide);
+        if (bmp.GetLastStatus() != Gdiplus::Ok) continue;
+        UINT w = bmp.GetWidth(), h = bmp.GetHeight();
+        if (!w || !h || w > 2048 || h > 2048) continue;
+        Gdiplus::Rect area(0, 0, w, h);
+        Gdiplus::BitmapData data;
+        if (bmp.LockBits(&area, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) != Gdiplus::Ok) continue;
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(dev->CreateTexture(w, h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_img[k], NULL))
+            && SUCCEEDED(g_img[k]->LockRect(0, &lr, NULL, 0))) {
+            for (UINT y = 0; y < h; y++)
+                memcpy((BYTE*)lr.pBits + (int)y * lr.Pitch, (BYTE*)data.Scan0 + (int)y * data.Stride, w * 4);
+            g_img[k]->UnlockRect(0);
+            g_ratio[k] = (float)h / w;
+        }
+        bmp.UnlockBits(&data);
+    }
+}
 static bool MakeTextures(IDirect3DDevice9* dev) {
     static IDirect3DDevice9* owner;
     if (owner == dev) return true;
@@ -351,6 +395,7 @@ static bool MakeTextures(IDirect3DDevice9* dev) {
         }
         g_tex[k]->UnlockRect(0);
     }
+    LoadImages(dev);
     owner = dev;
     return true;
 }
@@ -507,7 +552,9 @@ static void Limb(const Vec3& c, float x1, float z1, float x2, float z2, float w,
     Line3D(At(c, x1, z1), At(c, x2, z2), w, col);
 }
 // siluet jiwa korban; k = ukuran, kick = gerakan meronta
+static bool g_hasPed;
 static void Soul(const Vec3& c, float k, float kick, DWORD col, float a) {
+    if (g_hasPed) return;                   // badan asli korban yang dipakai
     DWORD body = Col(0x101018, a), rim = Col(col, a);
     for (int pass = 0; pass < 2; pass++) {
         float w = (pass ? 0.07f : 0.13f) * k;
@@ -523,6 +570,22 @@ static void Soul(const Vec3& c, float k, float kick, DWORD col, float a) {
 static void Disc(const Vec3& c, float r, DWORD in, DWORD out) {
     for (int i = 0; i < 32; i++)
         Tri3D(c, Around(c, r, i * TAU / 32, 0), Around(c, r, (i + 1) * TAU / 32, 0), in, out, out);
+}
+
+// gambar PNG menghadap kamera; width dalam meter. false = file tidak ada
+static bool Picture(int k, const Vec3& pos, float width, float a) {
+    Vec3 s; float ppu;
+    if (!g_img[k]) return false;
+    if (!ProjectFx(pos, s, ppu)) return true;
+    float w = width * g_scale * ppu * 0.5f, h = w * g_ratio[k];
+    DWORD c = Col(0xFFFFFF, a);
+    Blend(false);
+    g_dev->SetTexture(0, g_img[k]);
+    Vtx q[6] = { { s.x - w, s.y - h, 0, 1, c, 0, 0 }, { s.x + w, s.y - h, 0, 1, c, 1, 0 }, { s.x - w, s.y + h, 0, 1, c, 0, 1 },
+                 { s.x + w, s.y - h, 0, 1, c, 1, 0 }, { s.x + w, s.y + h, 0, 1, c, 1, 1 }, { s.x - w, s.y + h, 0, 1, c, 0, 1 } };
+    g_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, q, sizeof(Vtx));
+    Blend(true);
+    return true;
 }
 
 static void SceneDemon(const Vec3& o, float t) {
@@ -549,7 +612,9 @@ static void SceneDemon(const Vec3& o, float t) {
                 Line3D(At(soul, x1, z1), At(soul, x1 + side * 0.08f, z1 + 0.18f), i % 2 ? 0.07f : 0.035f, Col(0xB0B0B8, Sat(t * 4)));
             }
     Soul(soul, 1, shake, 0xFF7020, soulA);
-    if (rise > 0) {                                                         // iblis
+    if (rise > 0 && g_img[IM_IBLIS])
+        Picture(IM_IBLIS, V(o.x, o.y, g.z - 1.6f + rise * 3.4f - drag * 3.6f), 4.5f, a * (1 - Sat((drag - 0.7f) * 3)));
+    else if (rise > 0) {                                                    // iblis
         Vec3 d = V(o.x - g_right.y * 0.6f, o.y + g_right.x * 0.6f, g.z - 2.6f + rise * 3.4f - drag * 3.6f);
         DWORD dk = Col(0x1A0306, a * 0.96f), red = Col(0xC01008, a);
         for (int side = -1; side <= 1; side += 2) {
@@ -627,7 +692,7 @@ static void SceneUfo(const Vec3& o, float t, DWORD col) {
     float lift = Sat((t - 1.0f) / 1.9f);
     Blend(false);
     if (lift < 1) Soul(V(o.x, o.y, o.z + lift * 4), 1 - lift * 0.5f, sinf(t * 14) * 0.25f, col, beam);
-    for (int i = 0; i < 24; i++) {                                          // badan piring
+    for (int i = 0; i < 24 && !g_img[IM_UFO]; i++) {                        // badan piring
         float a1 = i * TAU / 24, a2 = (i + 1) * TAU / 24;
         DWORD m = Col(i % 2 ? 0x8890A0 : 0x606878, a), d = Col(0x303440, a);
         Tri3D(V(u.x, u.y, u.z + 0.35f), Around(u, 1.7f, a1, 0), Around(u, 1.7f, a2, 0), m, m, m);
@@ -638,7 +703,8 @@ static void SceneUfo(const Vec3& o, float t, DWORD col) {
         Vec3 p = Around(u, 1.6f, i * TAU / 10 + t * 3, 0);
         Line3D(p, V(p.x, p.y, p.z + 0.1f), 0.09f, Col((i + (int)(t * 8)) % 2 ? 0xFFFF40 : 0xFF40C0, a));
     }
-    Ring(V(u.x, u.y, u.z + 0.3f), 0.6f, 0.12f, Col(col, a));
+    if (!g_img[IM_UFO]) Ring(V(u.x, u.y, u.z + 0.3f), 0.6f, 0.12f, Col(col, a));
+    Picture(IM_UFO, u, 4.0f, a);
     if (out > 0) Line3D(V(u.x, u.y, o.z + 4.2f), u, 0.25f, Col(0xFFFFFF, (1 - out) * a));
 }
 
@@ -674,8 +740,9 @@ static void SceneExtra(int style, const Vec3& o, float t, int n, DWORD col) {
     case 12: {                              // palu raksasa
         float k = Sat(t / 0.45f), ang = (1 - k * k) * 1.5708f, len = 3.6f;
         Vec3 pivot = At(g, -len, 0.45f), head = At(pivot, len * cosf(ang), len * sinf(ang));
-        Line3D(pivot, head, 0.14f, Col(0x906030, a));
-        for (int i = -2; i <= 2; i++)
+        if (g_img[IM_PALU]) Picture(IM_PALU, At(head, 0, 0.8f), 2.6f, a);
+        else Line3D(pivot, head, 0.14f, Col(0x906030, a));
+        for (int i = -2; i <= 2 && !g_img[IM_PALU]; i++)
             Line3D(At(head, i * 0.24f, -0.45f), At(head, i * 0.24f, 0.75f), 0.16f, Col(col, a));
         if (t > 0.45f) {
             float h = t - 0.45f;
@@ -694,7 +761,8 @@ static void SceneExtra(int style, const Vec3& o, float t, int n, DWORD col) {
         Blend(false);
         Disc(g, 2.2f * Sat(t * 3) * a, Col(0x041828, 0.95f), Col(0x10607A, 0.85f));
         Soul(V(o.x, o.y, g.z + 1.1f - Sat((t - 1.8f) * 1.3f) * 2), 0.9f, sinf(t * 12) * 0.3f, col, 1 - Sat((t - 2.3f) * 4));
-        for (int j = 0; j < 6; j++) {
+        if (g_img[IM_GURITA]) Picture(IM_GURITA, V(o.x, o.y, g.z - 0.6f + rise * 1.6f), 4.0f, a * rise);
+        for (int j = 0; j < 6 && !g_img[IM_GURITA]; j++) {
             Vec3 prev = Around(g, 1.6f, j * TAU / 6, 0);
             for (int i = 1; i <= 12; i++) {
                 float k = i / 12.0f, r = 1.6f * (1 - k * rise) + 0.25f + sinf(t * 6 + i * 0.7f + j) * 0.18f;
@@ -745,6 +813,58 @@ static void SceneExtra(int style, const Vec3& o, float t, int n, DWORD col) {
     }
 }
 
+static uintptr_t PedAt(int i) { return Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + (uintptr_t)i * 0x7C4; }
+static void MovePed(uintptr_t ped, const Vec3& p) {
+    uintptr_t m = Read<uintptr_t>(ped + 0x14);
+    uintptr_t a = m ? m + 0x30 : ped + 0x4;
+    if (!Readable((void*)a, sizeof(Vec3))) return;
+    *(Vec3*)a = p;
+    if (Readable((void*)(ped + 0x44), sizeof(Vec3))) *(Vec3*)(ped + 0x44) = V(0, 0, 0);   // tanpa gravitasi
+}
+// Hanya tampilan di layar Anda; server dan pemain lain tidak terpengaruh
+static void Carry(Effect& e) {
+    int s = e.style;
+    if (e.ped < 0 || !(s == 3 || s == 4 || s == 8 || s == 9 || s == 11 || s == 13)) return;
+    uintptr_t ped = PedAt(e.ped), flags = Read<uintptr_t>(Read<uintptr_t>(0xB74490) + 4);
+    Vec3 now;
+    if (Read<uint8_t>(flags + e.ped) != e.flag || !EntityPos(ped, now)) { e.ped = -1; return; }
+    int st = Read<int>(ped + 0x530);
+    bool dead = st == 54 || st == 55 || Read<float>(ped + 0x540, 100.0f) <= 0.0f;
+    float dx = now.x - e.last.x, dy = now.y - e.last.y;
+    if ((e.wasDead && !dead) || dx * dx + dy * dy > 900) { e.ped = -1; return; }     // sudah respawn
+    e.wasDead = e.wasDead || dead;
+
+    const float t = e.age * 100.0f / g_opt[O_TIME];
+    const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.9f), hidden = V(o.x, o.y, o.z - 25);
+    Vec3 p = o;
+    FaceCamera(o);
+    if (s == 3) {
+        float suck = Sat((t - 0.5f) / 1.8f);
+        p = suck < 1 ? Around(V(o.x, o.y, o.z + 1.4f), 1.6f * (1 - suck), t * 2 + suck * suck * 14, -1.4f * (1 - suck)) : hidden;
+    } else if (s == 4) {
+        p.z += t * 0.8f;
+    } else if (s == 8) {
+        float drag = Sat((t - 2.7f) / 0.9f);
+        p = At(V(o.x, o.y, g.z + 1.7f - drag * 2.3f), t < 2.5f ? sinf(t * 11) * 0.18f : 0, 0);
+        if (drag >= 1) p = hidden;
+    } else if (s == 9) {
+        float lift = Sat((t - 1.0f) / 1.9f);
+        p = lift < 1 ? V(o.x, o.y, o.z + lift * 4) : hidden;
+    } else if (s == 11) {
+        p = Around(V(g.x, g.y, g.z + 1 + t), 0.9f, t * 7, 0);
+    } else {
+        float sink = Sat((t - 1.8f) * 1.3f);
+        p = sink < 1 ? V(o.x, o.y, g.z + 1.1f - sink * 2) : hidden;
+    }
+    MovePed(ped, p);
+    e.last = p;
+}
+// selesai: kalau targetnya ternyata masih hidup (mode tes), kembalikan ke tempat semula
+static void Release(Effect& e) {
+    if (e.ped >= 0 && !e.wasDead) MovePed(PedAt(e.ped), e.pos);
+    e.ped = -1;
+}
+
 static void DrawWorld(const Effect& e, DWORD col) {
     const float PI2 = 6.2831853f;
     const float t = e.age * 100.0f / g_opt[O_TIME];
@@ -754,6 +874,7 @@ static void DrawWorld(const Effect& e, DWORD col) {
     const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.95f);
     g_origin = o;
     FaceCamera(o);
+    g_hasPed = e.ped >= 0;
     g_scale = g_opt[O_SIZE] / 100.0f * (1 + e.level * 0.12f);
     // kejutan awal: langsung terlihat di frame pertama
     if (t < 0.6f) Ring(V(g.x, g.y, g.z + 0.05f), 0.6f + t * 6, 0.1f, Col(col, 1 - t / 0.6f));
@@ -801,7 +922,8 @@ static void DrawWorld(const Effect& e, DWORD col) {
     case 9: SceneUfo(o, t, col); break;
     case 10: case 11: case 12: case 13: case 14: case 15: SceneExtra(e.style, o, t, n, col); break;
     case 4:                                 // sayap malaikat
-        for (int side = -1; side <= 1; side += 2)
+        if (g_img[IM_SAYAP]) Picture(IM_SAYAP, V(o.x, o.y, o.z + 0.4f + t * 0.8f), 3.4f * boom, fade);
+        for (int side = -1; side <= 1 && !g_img[IM_SAYAP]; side += 2)
             for (int i = 0; i < 11; i++) {
                 float flap = sinf(t * 7) * 0.25f, rise = t * 0.8f, len = 0.5f + sinf(i * 0.3f) * 1.3f;
                 Vec3 root = V(o.x + side * 0.1f, o.y, o.z + 0.3f + rise);
@@ -947,6 +1069,16 @@ static void Test() {
     EntityPos(LocalPed(), p);
     uintptr_t cam = Read<uintptr_t>(0xB6F028 + 0x14);
     if (Readable((void*)cam, 0x40)) { Vec3 f = *(Vec3*)(cam + 0x10); p.x += f.x * 6; p.y += f.y * 6; }
+    uintptr_t pool = Read<uintptr_t>(0xB74490), flags = Read<uintptr_t>(pool + 4);
+    int size = Read<int>(pool + 8);
+    Vec3 me = p, q;
+    EntityPos(LocalPed(), me);
+    float best = 30.0f * 30.0f;
+    for (int i = 0; i < size && size <= 1000; i++) {
+        if ((Read<uint8_t>(flags + i) & 0x80) || PedAt(i) == LocalPed() || !EntityPos(PedAt(i), q)) continue;
+        float d = (q.x - me.x) * (q.x - me.x) + (q.y - me.y) * (q.y - me.y);
+        if (d < best) { best = d; p = q; g_spawnPed = i; }
+    }
     Spawn("PLAYER TEST", p, false);
 }
 static void HandleKeys(bool focus) {
@@ -989,11 +1121,13 @@ static void Render(IDirect3DDevice9* dev) {
     for (int i = 0; i < 6; i++) {
         if (!g_fx[i].on) continue;
         g_fx[i].age += dt;
-        if (g_fx[i].age > Life(g_fx[i].style) * g_opt[O_TIME] / 100.0f) g_fx[i].on = false; else any = true;
+        Carry(g_fx[i]);
+        if (g_fx[i].age > Life(g_fx[i].style) * g_opt[O_TIME] / 100.0f) { Release(g_fx[i]); g_fx[i].on = false; } else any = true;
     }
     UpdateNative();
     if (!any && !g_menu) return;
 
+    snprintf(g_imgDir, sizeof(g_imgDir), "%sKillFX_gambar\\", g_dir);
     if (!MakeTextures(dev)) return;
     IDirect3DStateBlock9* state = NULL;
     if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &state))) return;
