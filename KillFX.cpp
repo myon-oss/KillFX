@@ -2,14 +2,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
-#include <objidl.h>
-#include <gdiplus.h>
-#pragma comment(lib, "gdiplus.lib")
 #include <d3d9.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "synth.h"
+#include "mesh3d.h"
 
 struct Vec3 { float x, y, z; };
 static Vec3 V(float x, float y, float z) { Vec3 v = { x, y, z }; return v; }
@@ -164,6 +162,30 @@ static void PlayKillSound(int style, int level) {
 
 static float Life(int style) { return style >= 10 ? 3.0f : style == 8 ? 4.4f : style == 9 ? 4.2f : style == 3 ? 3.8f : 2.5f; }
 
+static int PedByName(const char* name) {
+    size_t n = strlen(name);
+    uintptr_t info = Read<uintptr_t>(g_samp + 0x21A0F8), pools = Read<uintptr_t>(info + 0x3CD);
+    uintptr_t players = Read<uintptr_t>(pools + 0x18), pool = Read<uintptr_t>(0xB74490);
+    if (!n || n > 24 || !info || !pools || !players || !pool) return -1;
+    uintptr_t objs = Read<uintptr_t>(pool);
+    int size = Read<int>(pool + 8);
+    for (int id = 0; id < 1004; id++) {
+        uintptr_t rp = Read<uintptr_t>(players + 0x2E + id * 4);
+        if (!rp) continue;
+        for (int off = 0x10; off >= 0x0C; off -= 4) {   // std::string nama
+            uintptr_t str = rp + off;
+            if (Read<DWORD>(str + 0x10) != n) continue;
+            uintptr_t text = Read<DWORD>(str + 0x14) > 15 ? Read<uintptr_t>(str) : str;
+            if (!Readable((void*)text, n) || memcmp((void*)text, name, n)) continue;
+            uintptr_t actor = Read<uintptr_t>(Read<uintptr_t>(rp));
+            uintptr_t ped = Read<uintptr_t>(actor + 0x2A4);
+            if (ped < objs || (ped - objs) % 0x7C4 || (int)((ped - objs) / 0x7C4) >= size) return -1;
+            return (int)((ped - objs) / 0x7C4);
+        }
+    }
+    return -1;
+}
+
 static void Spawn(const char* victim, const Vec3& pos, bool needName) {
     if (!g_opt[O_ON]) return;
     DWORD now = GetTickCount();
@@ -171,7 +193,8 @@ static void Spawn(const char* victim, const Vec3& pos, bool needName) {
     g_lastKill = now;
     Effect& e = g_fx[g_next++ % 6];
     e.on = true; e.fired = 0;
-    e.ped = g_spawnPed; g_spawnPed = -1; e.wasDead = false; e.last = pos;
+    { int named = PedByName(victim); e.ped = named >= 0 ? named : g_spawnPed; }
+    g_spawnPed = -1; e.wasDead = false; e.last = pos;
     if (e.ped >= 0) e.flag = Read<uint8_t>(Read<uintptr_t>(Read<uintptr_t>(0xB74490) + 4) + e.ped); e.needName = needName; e.age = 0; e.pos = pos;
     e.level = g_streak > 4 ? 3 : g_streak - 1;
     e.style = g_opt[O_STYLE] >= STYLES ? (int)((now / 7) % STYLES) : g_opt[O_STYLE];
@@ -305,7 +328,15 @@ static void CheckKills() {
                 for (int k = 0; k < 6; k++)
                     if (g_fx[k].on && g_fx[k].needName && g_fx[k].age < 3 && (!wait || g_fx[k].age > wait->age))
                         wait = &g_fx[k];
-                if (wait) { snprintf(wait->victim, sizeof(wait->victim), "%s", victim); wait->needName = false; }
+                if (wait) {
+                    snprintf(wait->victim, sizeof(wait->victim), "%s", victim); wait->needName = false;
+                    int named = PedByName(victim);
+                    if (named >= 0 && named != wait->ped) {
+                        wait->ped = named; wait->wasDead = false; wait->last = wait->pos;
+                        wait->flag = Read<uint8_t>(Read<uintptr_t>(Read<uintptr_t>(0xB74490) + 4) + named);
+                        Vec3 at; if (EntityPos(Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + named * 0x7C4, at)) wait->pos = wait->last = at;
+                    }
+                }
                 else { Vec3 at = VictimPos(); Spawn(victim, at, false); }
             }
         }
@@ -321,11 +352,7 @@ static float g_sh = 720;
 enum { TX_WHITE, TX_GLOW, TX_SMOKE, TX_STAR, TX_N };
 static IDirect3DTexture9* g_tex[TX_N];
 static std::vector<Vtx> g_batch;
-enum { IM_IBLIS, IM_UFO, IM_GURITA, IM_PALU, IM_SAYAP, IM_N };
-static const char* IMG_NAME[IM_N] = { "iblis", "ufo", "gurita", "palu", "sayap" };
-static IDirect3DTexture9* g_img[IM_N];
-static float g_ratio[IM_N];                 // tinggi / lebar
-static char g_imgDir[MAX_PATH + 32];
+
 static int g_cur = TX_WHITE;
 
 static float Clamp1(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -343,37 +370,6 @@ static float Smooth(float x, float y) {
     return a + (b - a) * fy;
 }
 // tekstur dibuat lewat kode; pool MANAGED aman saat alt-tab
-static void LoadImages(IDirect3DDevice9* dev) {
-    static ULONG_PTR token;
-    if (!token) {
-        Gdiplus::GdiplusStartupInput in;
-        if (Gdiplus::GdiplusStartup(&token, &in, NULL) != Gdiplus::Ok) return;
-    }
-    for (int k = 0; k < IM_N; k++) {
-        char file[MAX_PATH + 64];
-        wchar_t wide[MAX_PATH + 64];
-        snprintf(file, sizeof(file), "%s%s.png", g_imgDir, IMG_NAME[k]);
-        g_img[k] = NULL;
-        if (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) continue;
-        MultiByteToWideChar(CP_ACP, 0, file, -1, wide, MAX_PATH + 64);
-        Gdiplus::Bitmap bmp(wide);
-        if (bmp.GetLastStatus() != Gdiplus::Ok) continue;
-        UINT w = bmp.GetWidth(), h = bmp.GetHeight();
-        if (!w || !h || w > 2048 || h > 2048) continue;
-        Gdiplus::Rect area(0, 0, w, h);
-        Gdiplus::BitmapData data;
-        if (bmp.LockBits(&area, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) != Gdiplus::Ok) continue;
-        D3DLOCKED_RECT lr;
-        if (SUCCEEDED(dev->CreateTexture(w, h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_img[k], NULL))
-            && SUCCEEDED(g_img[k]->LockRect(0, &lr, NULL, 0))) {
-            for (UINT y = 0; y < h; y++)
-                memcpy((BYTE*)lr.pBits + (int)y * lr.Pitch, (BYTE*)data.Scan0 + (int)y * data.Stride, w * 4);
-            g_img[k]->UnlockRect(0);
-            g_ratio[k] = (float)h / w;
-        }
-        bmp.UnlockBits(&data);
-    }
-}
 static bool MakeTextures(IDirect3DDevice9* dev) {
     static IDirect3DDevice9* owner;
     if (owner == dev) return true;
@@ -395,7 +391,6 @@ static bool MakeTextures(IDirect3DDevice9* dev) {
         }
         g_tex[k]->UnlockRect(0);
     }
-    LoadImages(dev);
     owner = dev;
     return true;
 }
@@ -552,265 +547,160 @@ static void Limb(const Vec3& c, float x1, float z1, float x2, float z2, float w,
     Line3D(At(c, x1, z1), At(c, x2, z2), w, col);
 }
 // siluet jiwa korban; k = ukuran, kick = gerakan meronta
-static bool g_hasPed;
-static void Soul(const Vec3& c, float k, float kick, DWORD col, float a) {
-    if (g_hasPed) return;                   // badan asli korban yang dipakai
-    DWORD body = Col(0x101018, a), rim = Col(col, a);
-    for (int pass = 0; pass < 2; pass++) {
-        float w = (pass ? 0.07f : 0.13f) * k;
-        DWORD q = pass ? body : rim;
-        Limb(c, 0, 0.25f * k, 0, -0.35f * k, w * 1.5f, q);
-        Limb(c, 0, 0.47f * k, 0, 0.63f * k, w * 1.5f, q);
-        Limb(c, 0, 0.2f * k, -0.3f * k, 0.85f * k, w, q);
-        Limb(c, 0, 0.2f * k, 0.3f * k, 0.85f * k, w, q);
-        Limb(c, 0, -0.35f * k, (-0.2f + kick) * k, -0.95f * k, w, q);
-        Limb(c, 0, -0.35f * k, (0.2f + kick) * k, -0.95f * k, w, q);
-    }
-}
 static void Disc(const Vec3& c, float r, DWORD in, DWORD out) {
     for (int i = 0; i < 32; i++)
         Tri3D(c, Around(c, r, i * TAU / 32, 0), Around(c, r, (i + 1) * TAU / 32, 0), in, out, out);
 }
 
-// gambar PNG menghadap kamera; width dalam meter. false = file tidak ada
-static bool Picture(int k, const Vec3& pos, float width, float a) {
-    Vec3 s; float ppu;
-    if (!g_img[k]) return false;
-    if (!ProjectFx(pos, s, ppu)) return true;
-    float w = width * g_scale * ppu * 0.5f, h = w * g_ratio[k];
-    DWORD c = Col(0xFFFFFF, a);
-    Blend(false);
-    g_dev->SetTexture(0, g_img[k]);
-    Vtx q[6] = { { s.x - w, s.y - h, 0, 1, c, 0, 0 }, { s.x + w, s.y - h, 0, 1, c, 1, 0 }, { s.x - w, s.y + h, 0, 1, c, 0, 1 },
-                 { s.x + w, s.y - h, 0, 1, c, 1, 0 }, { s.x + w, s.y + h, 0, 1, c, 1, 1 }, { s.x - w, s.y + h, 0, 1, c, 0, 1 } };
-    g_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, q, sizeof(Vtx));
-    Blend(true);
-    return true;
+// ---------------------------------------------------------------- perender model 3D
+struct STri { float x[3], y[3], d; DWORD c[3]; };
+static std::vector<STri> g_tris;
+static Mesh g_mesh;
+static bool Farther(const STri& a, const STri& b) { return a.d > b.d; }
+static void Shift(size_t from, float x, float y, float z) {
+    for (size_t i = from; i < g_mesh.size(); i++)
+        for (int k = 0; k < 3; k++) g_mesh[i].p[k] = g_mesh[i].p[k] + P(x, y, z);
 }
-
-static void SceneDemon(const Vec3& o, float t) {
-    const Vec3 g = V(o.x, o.y, o.z - 0.9f);
-    float open = Sat(t * 2.5f) * Sat((4.4f - t) * 2), a = Sat((4.4f - t) * 3);
-    float rise = Sat((t - 1.0f) / 0.9f), drag = Sat((t - 2.7f) / 0.9f);
-    Blend(false);
-    Disc(g, 2.3f * open, Col(0xFFC020, 0.95f), Col(0x801000, 0.9f));       // kolam lava
-    Blend(true);
-    Ring(g, 2.3f * open, 0.13f, Col(0xFF3000, a));
-    for (int i = 0; i < 26; i++) {                                          // gelembung & bara
-        float k = fmodf(t * 0.8f + i * 0.173f, 1.0f);
-        Vec3 p = Around(g, 2.0f * open * fmodf(i * 0.618f, 1.0f), i * 2.4f, k * (i % 3 ? 0.35f : 2.6f));
-        Line3D(p, V(p.x, p.y, p.z + 0.08f), 0.09f * (1 - k), Col(0xFFA000, (1 - k) * a));
-    }
-    Vec3 soul = V(o.x, o.y, g.z + 1.7f - drag * 2.3f);
-    float shake = t < 2.5f ? sinf(t * 11) * 0.18f : 0;
-    float soulA = a * (1 - Sat((drag - 0.75f) * 4));
-    Blend(false);
-    if (t < 2.45f)                                                          // rantai
-        for (int side = -1; side <= 1; side += 2)
-            for (int i = 0; i < 11; i++) {
-                float x1 = side * (0.3f + i * 0.11f), z1 = 0.85f + i * 0.24f;
-                Line3D(At(soul, x1, z1), At(soul, x1 + side * 0.08f, z1 + 0.18f), i % 2 ? 0.07f : 0.035f, Col(0xB0B0B8, Sat(t * 4)));
-            }
-    Soul(soul, 1, shake, 0xFF7020, soulA);
-    if (rise > 0 && g_img[IM_IBLIS])
-        Picture(IM_IBLIS, V(o.x, o.y, g.z - 1.6f + rise * 3.4f - drag * 3.6f), 4.5f, a * (1 - Sat((drag - 0.7f) * 3)));
-    else if (rise > 0) {                                                    // iblis
-        Vec3 d = V(o.x - g_right.y * 0.6f, o.y + g_right.x * 0.6f, g.z - 2.6f + rise * 3.4f - drag * 3.6f);
-        DWORD dk = Col(0x1A0306, a * 0.96f), red = Col(0xC01008, a);
-        for (int side = -1; side <= 1; side += 2) {
-            float flap = sinf(t * 5) * 0.25f;
-            Tri3D(At(d, side * 0.4f, 0.8f), At(d, side * 2.6f, 2.2f + flap), At(d, side * 1.7f, 0.1f), dk, red, dk);   // sayap
-            Tri3D(At(d, side * 0.25f, 1.9f), At(d, side * 0.5f, 1.75f), At(d, side * 0.85f, 2.6f), dk, dk, red);        // tanduk
+// o = pusat model, ground = batas bawah (benda muncul dari tanah), ped = korban agar tidak tertutup
+static void DrawMesh(const Vec3& o, float ground, float alpha, int ped) {
+    Vec3 pp, ps; float ppu = 0;
+    bool body = ped >= 0 && EntityPos(Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + ped * 0x7C4, pp) && Project(pp, ps, ppu);
+    g_tris.clear();
+    for (size_t i = 0; i < g_mesh.size(); i++) {
+        const MTri& t = g_mesh[i];
+        STri out; out.d = 0;
+        int k = 0, below = 0;
+        float cx = 0, cy = 0;
+        for (; k < 3; k++) {
+            Vec3 w = V(o.x + g_right.x * t.p[k].x - g_right.y * t.p[k].y,
+                       o.y + g_right.y * t.p[k].x + g_right.x * t.p[k].y, o.z + t.p[k].z), s;
+            float u;
+            if (w.z < ground) below++;
+            if (!ProjectFx(w, s, u)) break;
+            out.x[k] = s.x; out.y[k] = s.y; out.d += s.z / 3; cx += s.x / 3; cy += s.y / 3;
+            out.c[k] = Col(t.c[k] & 0xFFFFFF, (t.c[k] >> 24) / 255.0f * alpha);
         }
-        Tri3D(At(d, -0.9f, 1.2f), At(d, 0.9f, 1.2f), At(d, 0, -0.9f), dk, dk, red);   // badan
-        Tri3D(At(d, -0.45f, 1.9f), At(d, 0.45f, 1.9f), At(d, 0, 1.05f), dk, dk, dk);  // kepala
-        Blend(true);
-        for (int side = -1; side <= 1; side += 2)
-            Limb(d, side * 0.28f, 1.68f, side * 0.1f, 1.58f, 0.07f, Col(0xFFE000, a));  // mata
-        Limb(d, -0.2f, 1.32f, 0.2f, 1.32f, 0.04f, Col(0xFF3000, a));                    // mulut
-        for (int side = -1; side <= 1; side += 2) Sprite(At(d, side * 0.19f, 1.63f), 0.3f, Col(0xFFC000, a), TX_STAR, 0);
-        for (int i = 0; i < 22; i++) {                                                  // api di sekitar iblis
-            float k = fmodf(t * 1.4f + i * 0.137f, 1.0f);
-            Sprite(At(d, sinf(i * 7.3f) * 1.3f, -0.6f + k * 2.6f), 0.5f * (1 - k), Col(k < 0.4f ? 0xFF8010 : 0xB01000, a * (1 - k) * 0.7f), TX_SMOKE, i + t * 4);
-        }
-        float grab = Sat((t - 1.8f) / 0.65f);
-        for (int side = -1; side <= 1; side += 2) {                                     // tangan & cakar
-            Vec3 sh = At(d, side * 0.75f, 1.05f), idle = At(d, side * 1.5f, 0.7f), hold = At(soul, side * 0.22f, -0.05f);
-            Vec3 h = V(idle.x + (hold.x - idle.x) * grab, idle.y + (hold.y - idle.y) * grab, idle.z + (hold.z - idle.z) * grab);
-            Line3D(sh, h, 0.16f, Col(0xA01008, a));
-            for (int f = -1; f <= 1; f++)
-                Line3D(h, At(h, -side * 0.25f, f * 0.16f), 0.045f, Col(0xFF6020, a));
-        }
+        if (k < 3 || below == 3) continue;
+        // bagian di belakang badan korban tidak digambar, agar korban tampak di depannya
+        if (body && out.d > ps.z + 0.15f && fabsf(cx - ps.x) < ppu * 0.24f && cy > ps.y - ppu * 0.8f && cy < ps.y + ppu * 0.8f) continue;
+        g_tris.push_back(out);
     }
-    Blend(true);
-    if (t > 3.5f) {                                                         // cipratan penutup
-        float k = t - 3.5f;
-        Ring(g, 0.5f + k * 5, 0.15f, Col(0xFFB000, 1 - k));
-        Shards(o, k, 40, 2.8f, 4.9f, 0.11f, 0xFF5000, Sat(1 - k));
-    }
-}
-
-static void SceneVoid(const Vec3& o, float t, int n, DWORD col) {
-    const Vec3 c = V(o.x, o.y, o.z + 1.4f);
-    float grow = Sat(t * 1.5f) * (1 - Sat((t - 2.35f) * 6));
-    for (int i = 0; i < n * 3 && t < 2.55f; i++) {                          // materi tersedot
-        float k = fmodf(t * (0.7f + t * 0.3f) + i * 0.0731f, 1.0f), r = 4.0f * (1 - k), a = i * 2.4f + k * 6 + t * 3;
-        Line3D(Around(c, r, a, sinf(i * 1.7f) * r * 0.35f), Around(c, r * 0.8f, a + 0.4f, sinf(i * 1.7f) * r * 0.28f),
-               0.05f, Col(i % 4 ? col : 0x40C0FF, k * Sat(t * 3)));
-    }
-    for (int r = 0; r < 5; r++)                                             // cakram akresi
-        Ring(V(c.x, c.y, c.z + sinf(t * 3 + r) * 0.05f), (0.75f + r * 0.2f) * grow, 0.09f, Col(r ? col : 0xFFFFFF, 1 - r * 0.17f));
-    float suck = Sat((t - 0.5f) / 1.8f);
+    std::sort(g_tris.begin(), g_tris.end(), Farther);
     Blend(false);
-    if (suck < 1) {                                                         // jiwa berputar lalu lenyap
-        Vec3 p = Around(c, 1.6f * (1 - suck), t * 2 + suck * suck * 14, -1.4f * (1 - suck));
-        Soul(p, 1 - suck * 0.9f, sinf(t * 13) * 0.3f, col, Sat(t * 4));
+    for (size_t i = 0; i < g_tris.size(); i++) {
+        const STri& t = g_tris[i];
+        Tri(t.x[0], t.y[0], t.x[1], t.y[1], t.x[2], t.y[2], t.c[0], t.c[1], t.c[2]);
     }
-    for (int i = 0; i < 3; i++) Disc(V(c.x, c.y, c.z + (i - 1) * 0.18f * grow), (i == 1 ? 0.65f : 0.5f) * grow, Col(0, 1), Col(0, 1));
     Blend(true);
-    if (t > 2.55f) {                                                        // meledak
-        float k = t - 2.55f;
-        for (int i = 0; i < 3; i++) Ring(V(c.x, c.y, c.z - i * 0.1f), k * (7 - i * 1.6f), 0.18f, Col(i ? col : 0xFFFFFF, Sat(1 - k)));
-        Shards(c, k, n * 2, 4.5f, 2.0f, 0.12f, col, Sat(1 - k));
+}
+
+static void Rocks(float t, int n, float radius, float height, float size) {
+    for (int i = 0; i < n; i++) {
+        float a = i * 2.4f + t * 4, r = radius * (0.5f + (i % 5) * 0.2f);
+        Meteor(g_mesh, P(cosf(a) * r, sinf(a) * r, -0.6f + fmodf(i * 0.37f + t * 0.8f, height)), size * (0.6f + (i % 3) * 0.3f), t * 5 + i);
     }
 }
 
-static void SceneUfo(const Vec3& o, float t, DWORD col) {
-    const Vec3 g = V(o.x, o.y, o.z - 0.9f);
-    float in = Sat(t / 0.7f), out = Sat((t - 3.3f) / 0.5f), a = 1 - Sat((t - 3.8f) * 3);
-    Vec3 u = V(o.x + (1 - in) * 6, o.y, o.z + 4.2f + sinf(t * 4) * 0.12f + out * out * 14);
-    float beam = Sat((t - 0.7f) * 3) * (1 - Sat((t - 3.0f) * 4));
-    for (int i = 0; i < 20; i++) {
-        float a1 = i * TAU / 20, a2 = (i + 1) * TAU / 20;
-        DWORD c1 = Col(col, beam * 0.3f), c0 = Col(col, beam * 0.04f);
-        Tri3D(Around(u, 0.4f, a1, -0.3f), Around(g, 1.3f, a1, 0), Around(g, 1.3f, a2, 0), c1, c0, c0);
-    }
-    for (int i = 0; i < 4; i++) {
-        float k = fmodf(t + i * 0.25f, 1.0f);
-        Ring(V(g.x, g.y, g.z + k * 4.5f), 1.3f - k * 0.9f, 0.05f, Col(col, beam * (1 - k)));
-    }
-    float lift = Sat((t - 1.0f) / 1.9f);
-    Blend(false);
-    if (lift < 1) Soul(V(o.x, o.y, o.z + lift * 4), 1 - lift * 0.5f, sinf(t * 14) * 0.25f, col, beam);
-    for (int i = 0; i < 24 && !g_img[IM_UFO]; i++) {                        // badan piring
-        float a1 = i * TAU / 24, a2 = (i + 1) * TAU / 24;
-        DWORD m = Col(i % 2 ? 0x8890A0 : 0x606878, a), d = Col(0x303440, a);
-        Tri3D(V(u.x, u.y, u.z + 0.35f), Around(u, 1.7f, a1, 0), Around(u, 1.7f, a2, 0), m, m, m);
-        Tri3D(V(u.x, u.y, u.z - 0.35f), Around(u, 1.7f, a1, 0), Around(u, 1.7f, a2, 0), d, d, d);
-    }
-    Blend(true);
-    for (int i = 0; i < 10; i++) {
-        Vec3 p = Around(u, 1.6f, i * TAU / 10 + t * 3, 0);
-        Line3D(p, V(p.x, p.y, p.z + 0.1f), 0.09f, Col((i + (int)(t * 8)) % 2 ? 0xFFFF40 : 0xFF40C0, a));
-    }
-    if (!g_img[IM_UFO]) Ring(V(u.x, u.y, u.z + 0.3f), 0.6f, 0.12f, Col(col, a));
-    Picture(IM_UFO, u, 4.0f, a);
-    if (out > 0) Line3D(V(u.x, u.y, o.z + 4.2f), u, 0.25f, Col(0xFFFFFF, (1 - out) * a));
-}
-
-static void SceneExtra(int style, const Vec3& o, float t, int n, DWORD col) {
-    const Vec3 g = V(o.x, o.y, o.z - 0.9f);
-    const float a = Sat((3.0f - t) * 2);
-    switch (style) {
-    case 10: {                              // meteor
-        if (t < 0.6f) {
-            float k = 1 - t / 0.6f;
-            Vec3 p = At(g, 6 * k, 12 * k + 0.3f);
-            Line3D(p, At(g, 9 * k + 1, 18 * k + 1.8f), 0.45f, Col(col, 0.8f));
-            Line3D(p, At(p, 0.2f, 0.3f), 0.6f, Col(0xFFF0A0, 1));
-        } else {
+// membangun model 3D untuk gaya efek; dipanggil tiap frame
+static void Models(const Effect& e, float t) {
+    const Vec3 o = e.pos;
+    const float g = -0.9f, fade = t < 2.6f ? 1 : Sat((3.0f - t) * 2.5f);
+    float ground = o.z + g, alpha = fade;
+    g_mesh.clear();
+    switch (e.style) {
+    case 0:                                 // kristal
+    case 7:                                 // es
+        for (int i = 0; i < 10; i++) {
+            float a = i * 0.628f, up = Sat(t * 5 - i * 0.1f), h = 0.9f + (i % 3) * 0.6f;
+            Crystal(g_mesh, P(cosf(a) * 0.9f, sinf(a) * 0.9f, g), P(cosf(a) * 1.6f, sinf(a) * 1.6f, g + h * up), 0.26f * up + 0.01f,
+                    e.style == 7 ? 0x80D8FF : 0xD060FF);
+        }
+        alpha = t < 1.9f ? 1 : Sat((2.5f - t) * 1.7f);
+        break;
+    case 3: {                               // lubang hitam
+        float grow = Sat(t * 1.5f) * (1 - Sat((t - 2.35f) * 6));
+        if (grow > 0.02f) Ball(g_mesh, P(0, 0, 1.4f), 0.65f * grow, 0.65f * grow, 0.65f * grow, 0x000000, 0, true, 0, 20);
+        if (t < 2.4f) Rocks(t * (1 + t * 0.4f), 9, 2.6f * (1 - t / 3), 2.6f, 0.16f);
+        alpha = 1; ground = o.z - 30;
+        break; }
+    case 4: {                               // sayap malaikat
+        float rise = t * 0.8f;
+        AngelWings(g_mesh, P(0, 0, rise), 0.25f + 0.75f * Sat(t * 2), sinf(t * 7) * 0.25f);
+        Tube(g_mesh, P(-0.4f, 0, 1.3f + rise), P(0, -0.55f, 1.3f + rise), P(0.4f, 0, 1.3f + rise), 0.05f, 0.05f, 0xFFD850, 1.0f, 14, 8);
+        Tube(g_mesh, P(-0.4f, 0, 1.3f + rise), P(0, 0.55f, 1.3f + rise), P(0.4f, 0, 1.3f + rise), 0.05f, 0.05f, 0xFFD850, 1.0f, 14, 8);
+        alpha = t < 1.9f ? 1 : Sat((2.5f - t) * 1.7f); ground = o.z - 30;
+        break; }
+    case 6:                                 // pedang
+        Sword(g_mesh, P(0, 0.15f, g - 0.2f + (t < 0.18f ? 7 * (1 - t / 0.18f) : 0)));
+        alpha = t < 1.9f ? 1 : Sat((2.5f - t) * 1.7f);
+        break;
+    case 8: {                               // iblis dan lava
+        float open = Sat(t * 2.5f) * Sat((4.4f - t) * 2), rise = Sat((t - 0.9f) / 1.0f), drag = Sat((t - 2.7f) / 0.9f);
+        LavaPool(g_mesh, 2.4f * open + 0.01f, t);
+        Shift(0, 0, 0, g);
+        if (rise > 0 && t < 3.9f) {
+            P3 c = P(0, 1.1f, -3.6f + rise * 3.9f - drag * 3.8f);
+            float grab = Sat((t - 1.8f) / 0.65f), hz = 0.75f - drag * 2.3f;
+            Demon(g_mesh, c, Mix(c + P(-1.5f, -0.6f, 0.2f), P(-0.3f, 0.1f, hz), grab), Mix(c + P(1.5f, -0.6f, 0.2f), P(0.3f, 0.1f, hz), grab), t);
+        }
+        ground = o.z + g - 0.05f; alpha = Sat((4.4f - t) * 3);
+        break; }
+    case 9: {                               // UFO
+        float in = Sat(t / 0.7f), out = Sat((t - 3.3f) / 0.5f);
+        Ufo(g_mesh, P((1 - in) * 6, 0.2f, 4.2f + sinf(t * 4) * 0.12f + out * out * 14), t);
+        alpha = 1 - Sat((t - 3.8f) * 3); ground = o.z - 30;
+        break; }
+    case 10:                                // meteor
+        if (t < 0.6f) { float k = 1 - t / 0.6f; Meteor(g_mesh, P(6 * k, 0, 12 * k - 0.2f), 1.25f, t * 9); alpha = 1; ground = o.z - 30; }
+        else {
             float k = t - 0.6f;
-            Ring(g, k * 7, 0.22f, Col(col, Sat(1 - k)));
-            Line3D(g, At(g, 0, 3 * Sat(k * 5)), 1.2f * Sat(1 - k), Col(0xFFB040, Sat(1 - k)));
-            Shards(o, k, n * 2, 4.0f, 4.9f, 0.16f, col, a);
+            Meteor(g_mesh, P(0, 0.9f, g + 0.1f), 0.7f, 1);
+            for (int i = 0; i < 12; i++) {
+                float a = i * 0.5236f, r = 0.8f + k * (2 + i % 3), z = g + k * (3 + i % 4) - 4.9f * k * k;
+                if (z > g - 0.2f) Meteor(g_mesh, P(cosf(a) * r, sinf(a) * r, z), 0.12f + (i % 3) * 0.06f, k * 8 + i);
+            }
         }
-        break; }
-    case 11: {                              // tornado
-        float grow = Sat(t * 2);
-        for (int i = 0; i < 26; i++) {
-            float z = i * 0.2f, r = (0.25f + z * 0.33f) * grow, sp = t * 9 + i * 0.8f;
-            Vec3 c = At(V(g.x, g.y, g.z + z), sinf(t * 3 + z) * z * 0.12f, 0);
-            for (int j = 0; j < 3; j++)
-                Line3D(Around(c, r, sp + j * TAU / 3, 0), Around(c, r, sp + j * TAU / 3 + 1.3f, 0.12f), 0.07f, Col(col, a * 0.7f));
-        }
-        Blend(false);
-        Soul(Around(V(g.x, g.y, g.z + 1 + t), 0.9f, t * 7, 0), 0.7f, sinf(t * 15) * 0.4f, col, a);
-        Blend(true);
-        break; }
-    case 12: {                              // palu raksasa
+        break;
+    case 11: Rocks(t, 14, 1.6f, 4.5f, 0.17f); break;
+    case 12: {                              // palu
         float k = Sat(t / 0.45f), ang = (1 - k * k) * 1.5708f, len = 3.6f;
-        Vec3 pivot = At(g, -len, 0.45f), head = At(pivot, len * cosf(ang), len * sinf(ang));
-        if (g_img[IM_PALU]) Picture(IM_PALU, At(head, 0, 0.8f), 2.6f, a);
-        else Line3D(pivot, head, 0.14f, Col(0x906030, a));
-        for (int i = -2; i <= 2 && !g_img[IM_PALU]; i++)
-            Line3D(At(head, i * 0.24f, -0.45f), At(head, i * 0.24f, 0.75f), 0.16f, Col(col, a));
-        if (t > 0.45f) {
-            float h = t - 0.45f;
-            Ring(g, h * 6, 0.18f, Col(0xFFFFFF, Sat(1 - h)));
-            for (int i = 0; i < 9; i++)
-                Line3D(g, Around(g, 2.5f * Sat(h * 6), i * TAU / 9, 0.03f), 0.06f, Col(col, a));
-            for (int i = 0; i < 5; i++) {   // bintang pusing
-                Vec3 p = Around(V(o.x, o.y, o.z + 1.9f), 0.7f, h * 5 + i * TAU / 5, 0);
-                Line3D(At(p, -0.14f, 0), At(p, 0.14f, 0), 0.05f, Col(0xFFFF40, a));
-                Line3D(At(p, 0, -0.14f), At(p, 0, 0.14f), 0.05f, Col(0xFFFF40, a));
-            }
-        }
+        P3 pivot = P(-len, -0.2f, g + 0.55f);
+        Hammer(g_mesh, pivot + P(cosf(ang) * len, 0, sinf(ang) * len), pivot);
+        ground = o.z - 30;
         break; }
-    case 13: {                              // gurita laut
+    case 13: {                              // gurita
         float rise = Sat(t * 1.6f) * (1 - Sat((t - 2.2f) * 1.6f));
-        Blend(false);
-        Disc(g, 2.2f * Sat(t * 3) * a, Col(0x041828, 0.95f), Col(0x10607A, 0.85f));
-        Soul(V(o.x, o.y, g.z + 1.1f - Sat((t - 1.8f) * 1.3f) * 2), 0.9f, sinf(t * 12) * 0.3f, col, 1 - Sat((t - 2.3f) * 4));
-        if (g_img[IM_GURITA]) Picture(IM_GURITA, V(o.x, o.y, g.z - 0.6f + rise * 1.6f), 4.0f, a * rise);
-        for (int j = 0; j < 6 && !g_img[IM_GURITA]; j++) {
-            Vec3 prev = Around(g, 1.6f, j * TAU / 6, 0);
-            for (int i = 1; i <= 12; i++) {
-                float k = i / 12.0f, r = 1.6f * (1 - k * rise) + 0.25f + sinf(t * 6 + i * 0.7f + j) * 0.18f;
-                Vec3 p = Around(g, r, j * TAU / 6 + k * k * 2.5f, k * 2.6f * rise);
-                Line3D(prev, p, 0.17f * (1 - k * 0.8f), Col(i % 2 ? 0x7A2868 : 0x93367C, a));
-                prev = p;
+        Surf(g_mesh, 30, 5, [&](float u, float v) {
+            float a = u * 6.2831853f, d = v * 2.5f * Sat(t * 3);
+            return P(cosf(a) * d, sinf(a) * d, g + 0.04f + 0.08f * sinf(d * 6 - t * 7));
+        }, Skin{ 0x14607C, 0.35f }, 0.9f, false, 0.92f);
+        size_t from = g_mesh.size();
+        Octopus(g_mesh, t, rise);
+        Shift(from, 0, 0, g - (1 - rise) * 1.2f);
+        ground = o.z + g - 0.05f;
+        break; }
+    case 14:                                // matrix: blok data 3D
+        for (int i = 0; i < 40; i++) {
+            float a = i * 2.4f, r = 0.5f + (i % 6) * 0.25f, z = 3.5f - fmodf(t * (2 + i % 3) + i * 0.37f, 4.4f);
+            Crystal(g_mesh, P(cosf(a) * r, sinf(a) * r, z), P(cosf(a) * r, sinf(a) * r, z + 0.3f), 0.08f, 0x20FF50);
+        }
+        break;
+    case 15: {                              // kuburan dan hantu
+        Tombstone(g_mesh, Sat(t * 3));
+        Shift(0, 0, 0, g);
+        if (t > 0.6f) {
+            float k = t - 0.6f, z = 0.5f + k * 1.1f, x = sinf(k * 5) * 0.35f;
+            Ball(g_mesh, P(x, -0.2f, z + 0.55f), 0.34f, 0.32f, 0.36f, 0xD8E4FF, 0.6f);
+            Tube(g_mesh, P(x, -0.2f, z + 0.45f), P(x, -0.2f, z), P(x + sinf(t * 6) * 0.35f, -0.2f, z - 0.7f), 0.36f, 0.02f, 0xD8E4FF);
+            for (int s2 = -1; s2 <= 1; s2 += 2) {
+                Ball(g_mesh, P(x + s2 * 0.12f, -0.52f, z + 0.6f), 0.06f, 0.04f, 0.09f, 0x101020, 0, true, 0, 8);
+                Tube(g_mesh, P(x + s2 * 0.25f, -0.2f, z + 0.3f), P(x + s2 * 0.6f, -0.3f, z + 0.25f), P(x + s2 * 0.8f, -0.4f, z + 0.5f), 0.12f, 0.03f, 0xD8E4FF);
             }
         }
-        Blend(true);
-        Ring(g, 0.5f + fmodf(t, 1.0f) * 2, 0.06f, Col(col, a * (1 - fmodf(t, 1.0f))));
         break; }
-    case 14: {                              // matrix
-        for (int i = 0; i < n * 2 + 20; i++) {
-            Vec3 p = Around(g, 0.3f + (i % 8) * 0.2f, i * 2.4f, 4 - fmodf(t * (2 + i % 3) + i * 0.37f, 4.0f));
-            for (int j = 0; j < 4; j++)
-                Line3D(V(p.x, p.y, p.z + j * 0.17f), V(p.x, p.y, p.z + j * 0.17f + 0.09f), 0.05f,
-                       Col(j ? col : 0xE0FFE0, a * (1 - j * 0.23f)));
-        }
-        for (int i = 0; i < 16; i++) {      // tubuh pecah jadi blok glitch
-            float x = sinf(i * 9.7f + (int)(t * 12)) * Sat(t - 0.3f) * 1.2f, z = i * 0.11f - 0.7f + Sat(t - 1.2f) * (i % 5) * 0.5f;
-            Line3D(At(o, x - 0.22f, z), At(o, x + 0.22f, z), 0.06f, Col(i % 3 ? col : 0xFFFFFF, a));
-        }
-        break; }
-    default: {                              // kuburan + hantu
-        float up = Sat(t * 3);
-        Blend(false);
-        DWORD stone = Col(0x808890, a), dark = Col(0x50545C, a);
-        Vec3 l = At(g, -0.55f, 0), r = At(g, 0.55f, 0), tl = At(g, -0.55f, 1.3f * up), tr = At(g, 0.55f, 1.3f * up);
-        Tri3D(l, r, tr, dark, dark, stone);
-        Tri3D(l, tr, tl, dark, stone, stone);
-        Tri3D(tl, tr, At(g, 0, 1.75f * up), stone, stone, stone);
-        Line3D(At(g, 0, 0.45f * up), At(g, 0, 1.35f * up), 0.07f, Col(0x202028, a));
-        Line3D(At(g, -0.27f, 1.05f * up), At(g, 0.27f, 1.05f * up), 0.07f, Col(0x202028, a));
-        Blend(true);
-        if (t > 0.6f) {
-            float k = t - 0.6f, ga = a * Sat(k * 2) * 0.7f;
-            Vec3 h = At(V(o.x, o.y, o.z + 0.7f + k * 1.1f), sinf(k * 5) * 0.35f, 0);
-            Tri3D(At(h, -0.4f, 0), At(h, 0.4f, 0), At(h, 0, 0.6f), Col(col, ga), Col(col, ga), Col(0xFFFFFF, ga));
-            for (int i = -1; i <= 1; i++)
-                Tri3D(At(h, i * 0.27f - 0.14f, 0), At(h, i * 0.27f + 0.14f, 0), At(h, i * 0.3f + sinf(t * 8 + i) * 0.1f, -0.5f),
-                      Col(col, ga), Col(col, ga), Col(col, 0));
-            Line3D(At(h, -0.13f, 0.28f), At(h, -0.11f, 0.33f), 0.07f, Col(0xFFFFFF, ga));
-            Line3D(At(h, 0.13f, 0.28f), At(h, 0.11f, 0.33f), 0.07f, Col(0xFFFFFF, ga));
-        }
-        for (int i = 0; i < 14; i++)        // kabut
-            Ring(Around(g, 1.3f, i * 2.4f + t * 0.3f, 0.05f), 0.3f, 0.08f, Col(0x506080, a * 0.3f));
-        break; }
+    default: return;
     }
+    DrawMesh(o, ground, alpha, e.ped);
 }
 
 static uintptr_t PedAt(int i) { return Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + (uintptr_t)i * 0x7C4; }
@@ -866,40 +756,34 @@ static void Release(Effect& e) {
 }
 
 static void DrawWorld(const Effect& e, DWORD col) {
-    const float PI2 = 6.2831853f;
     const float t = e.age * 100.0f / g_opt[O_TIME];
-    const float fade = t < 1.6f ? 1 : 1 - (t - 1.6f) / 0.9f;
-    const float boom = 1 - (1 - (t < 1 ? t : 1)) * (1 - (t < 1 ? t : 1));
+    const float fade = t < 1.6f ? 1 : Sat(1 - (t - 1.6f) / 0.9f);
     const int n = (20 + e.level * 8) * g_opt[O_COUNT] / 100;
-    const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.95f);
+    const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.9f);
     g_origin = o;
     FaceCamera(o);
-    g_hasPed = e.ped >= 0;
-    g_scale = g_opt[O_SIZE] / 100.0f * (1 + e.level * 0.12f);
-    // kejutan awal: langsung terlihat di frame pertama
+    g_scale = g_opt[O_SIZE] / 100.0f * (1 + e.level * 0.08f);
     if (t < 0.6f) Ring(V(g.x, g.y, g.z + 0.05f), 0.6f + t * 6, 0.1f, Col(col, 1 - t / 0.6f));
-    if (t < 0.25f) Line3D(g, V(g.x, g.y, g.z + 2.5f), 0.7f, Col(0xFFFFFF, 1 - t * 4));
+    if (!g_opt[O_REAL]) Burst(o, t, n, col, fade);
 
-    if (!g_opt[O_REAL]) Burst(o, t, n, col, fade);   // lapisan kartun hanya jika partikel asli mati
+    if (e.style == 9) {                     // sinar penculik
+        float beam = Sat((t - 0.7f) * 3) * (1 - Sat((t - 3.0f) * 4));
+        Vec3 u = V(o.x, o.y, o.z + 3.8f);
+        for (int i = 0; i < 20; i++) {
+            float a1 = i * TAU / 20, a2 = (i + 1) * TAU / 20;
+            DWORD c1 = Col(col, beam * 0.25f), c0 = Col(col, beam * 0.03f);
+            Tri3D(Around(u, 0.5f, a1, 0), Around(g, 1.3f, a1, 0), Around(g, 1.3f, a2, 0), c1, c0, c0);
+        }
+    }
+    Models(e, t);
 
     switch (e.style) {
-    case 0:                                 // kristal
-        Shards(o, t, n + 8, 2.6f, 4.9f, 0.12f, col, fade);
-        for (int i = 0; i < 4; i++) {
-            Vec3 c = V(o.x, o.y, o.z + 1.2f + t * 0.35f);
-            Vec3 p = Around(c, 0.34f, t * 3 + i * PI2 / 4, 0), q = Around(c, 0.34f, t * 3 + (i + 1) * PI2 / 4, 0);
-            Line3D(p, q, 0.035f, Col(col, fade));
-            Line3D(p, V(c.x, c.y, c.z + 0.55f), 0.035f, Col(0xFFFFFF, fade));
-            Line3D(p, V(c.x, c.y, c.z - 0.55f), 0.035f, Col(col, fade));
-        }
-        break;
     case 1:                                 // petir
         for (int b = 0; b < 3 + e.level; b++) {
             Vec3 prev = Around(g, b * 0.4f, b * 2.4f, 0);
             int frame = (int)(t * 14);
             for (int i = 1; i <= 12; i++) {
-                float j = sinf((i + b * 13 + frame * 7) * 12.9898f) * 0.55f;
-                float k = sinf((i * 3 + b + frame * 5) * 78.233f) * 0.55f;
+                float j = sinf((i + b * 13 + frame * 7) * 12.9898f) * 0.55f, k = sinf((i * 3 + b + frame * 5) * 78.233f) * 0.55f;
                 Vec3 next = V(g.x + j, g.y + k, g.z + i * 0.9f);
                 float a = t < 1.2f ? (frame % 3 ? 1.0f : 0.35f) : 0;
                 Line3D(prev, next, 0.13f, Col(col, a));
@@ -909,28 +793,20 @@ static void DrawWorld(const Effect& e, DWORD col) {
         }
         Shards(o, t, n / 2, 3.0f, 4.9f, 0.05f, col, fade);
         break;
-    case 2:                                 // api neraka
+    case 2:                                 // api
         for (int i = 0; i < n * 2; i++) {
             float k = fmodf(t * 1.6f + i * 0.137f, 1.0f), r = (0.2f + (i % 9) * 0.11f) * (1 - k * 0.6f);
-            Vec3 p = Around(g, r * (0.5f + boom), i * 2.4f + k, k * 2.8f);
-            Sprite(p, 0.45f * (1 - k * 0.6f), Col(k < 0.25f ? 0xFFE060 : (k < 0.6f ? col : 0xC01800), (1 - k) * fade * 0.8f), TX_SMOKE, i + t * 3);
+            Sprite(Around(g, r, i * 2.4f + k, k * 2.8f), 0.45f * (1 - k * 0.6f), Col(k < 0.25f ? 0xFFE060 : col, (1 - k) * fade * 0.8f), TX_SMOKE, i + t * 3);
         }
-        Ring(V(g.x, g.y, g.z + 0.05f), 1.4f * boom, 0.2f, Col(0xFF2000, fade));
         break;
-    case 3: SceneVoid(o, t, n + 10, col); break;
-    case 8: SceneDemon(o, t); break;
-    case 9: SceneUfo(o, t, col); break;
-    case 10: case 11: case 12: case 13: case 14: case 15: SceneExtra(e.style, o, t, n, col); break;
-    case 4:                                 // sayap malaikat
-        if (g_img[IM_SAYAP]) Picture(IM_SAYAP, V(o.x, o.y, o.z + 0.4f + t * 0.8f), 3.4f * boom, fade);
-        for (int side = -1; side <= 1 && !g_img[IM_SAYAP]; side += 2)
-            for (int i = 0; i < 11; i++) {
-                float flap = sinf(t * 7) * 0.25f, rise = t * 0.8f, len = 0.5f + sinf(i * 0.3f) * 1.3f;
-                Vec3 root = V(o.x + side * 0.1f, o.y, o.z + 0.3f + rise);
-                Vec3 tip = V(o.x + side * len * boom * cosf(flap), o.y, root.z + (0.9f - i * 0.16f) * boom + flap);
-                Line3D(root, tip, 0.06f, Col(i % 2 ? col : 0xFFFFFF, fade * 0.8f));
-            }
-        Ring(V(o.x, o.y, o.z + 1.5f + t * 0.8f), 0.4f, 0.06f, Col(0xFFE070, fade));
+    case 3:                                 // cakram akresi
+        for (int r = 0; r < 4; r++)
+            Ring(V(o.x, o.y, o.z + 1.4f), (0.85f + r * 0.22f) * Sat(t * 1.5f) * (1 - Sat((t - 2.35f) * 6)), 0.08f, Col(r ? col : 0xFFFFFF, 1 - r * 0.2f));
+        if (t > 2.55f) {
+            Vec3 c = V(o.x, o.y, o.z + 1.4f);
+            Ring(c, (t - 2.55f) * 7, 0.2f, Col(col, Sat(3.55f - t)));
+            Shards(c, t - 2.55f, n * 2, 4.5f, 2.0f, 0.12f, col, Sat(3.55f - t));
+        }
         break;
     case 5:                                 // kembang api
         for (int b = 0; b < 3; b++) {
@@ -940,36 +816,32 @@ static void DrawWorld(const Effect& e, DWORD col) {
             DWORD bc = b == 0 ? col : (b == 1 ? 0x40E0FF : 0xFFE040);
             for (int i = 0; i < n + 16; i++) {
                 float u = 1 - 2 * (i + 0.5f) / (n + 16), r = sqrtf(1 - u * u), ang = i * 2.39996f;
-                float d = 2.0f * (1 - expf(-k * 4)), d0 = d * 0.75f;
-                Line3D(V(c.x + r * cosf(ang) * d0, c.y + r * sinf(ang) * d0, c.z + u * d0 - k * k),
-                       V(c.x + r * cosf(ang) * d, c.y + r * sinf(ang) * d, c.z + u * d - k * k),
-                       0.04f, Col(bc, 1 - k / 1.3f));
+                float d = 2.0f * (1 - expf(-k * 4));
+                Vec3 p = V(c.x + r * cosf(ang) * d, c.y + r * sinf(ang) * d, c.z + u * d - k * k);
+                Sprite(p, 0.1f, Col(bc, 1 - k / 1.3f), TX_GLOW, 0);
             }
         }
         break;
-    case 6: {                               // pedang langit
-        float z = t < 0.18f ? 6 * (1 - t / 0.18f) : 0;
-        Vec3 tip = V(g.x, g.y, g.z + z), guard = V(g.x, g.y, tip.z + 2.0f);
-        Line3D(tip, guard, 0.14f, Col(col, fade));
-        Line3D(tip, guard, 0.04f, Col(0xFFFFFF, fade));
-        Line3D(V(g.x - 0.55f, g.y, guard.z), V(g.x + 0.55f, g.y, guard.z), 0.09f, Col(col, fade));
-        Line3D(guard, V(g.x, g.y, guard.z + 0.55f), 0.08f, Col(0xFFFFFF, fade));
-        for (int i = 0; i < 8 && t > 0.18f; i++)
-            Line3D(V(g.x, g.y, g.z + 0.05f), Around(g, 2.6f * boom, i * PI2 / 8 + 0.3f, 0.05f), 0.07f, Col(col, fade));
-        Shards(o, t, n, 2.4f, 4.9f, 0.08f, col, fade);
-        break; }
-    default:                                // badai es
-        for (int i = 0; i < 12; i++) {
-            float ang = i * PI2 / 12, h = (0.7f + (i % 3) * 0.5f) * (t < 0.15f ? t / 0.15f : 1);
-            Vec3 tip = Around(g, 1.6f, ang, h);
-            Tri3D(Around(g, 1.0f, ang - 0.16f, 0), Around(g, 1.0f, ang + 0.16f, 0), tip,
-                  Col(col, fade * 0.3f), Col(col, fade * 0.3f), Col(0xFFFFFF, fade));
-        }
-        for (int i = 0; i < n * 2; i++) {
-            Vec3 p = Around(g, 0.3f + (i % 11) * 0.18f, i * 2.4f + t * 4, fmodf(i * 0.173f + t * 0.5f, 3.0f));
-            Line3D(p, V(p.x, p.y, p.z + 0.07f), 0.035f, Col(0xFFFFFF, fade));
+    case 8: case 13:                        // bara / gelembung
+        for (int i = 0; i < 26; i++) {
+            float k = fmodf(t * 0.8f + i * 0.173f, 1.0f);
+            Sprite(Around(g, 2.2f * fmodf(i * 0.618f, 1.0f), i * 2.4f, k * 2.4f), 0.07f * (1 - k),
+                   Col(e.style == 8 ? 0xFFA000 : 0xA0F0FF, (1 - k) * fade), TX_GLOW, 0);
         }
         break;
+    case 11:                                // tornado: pita angin
+        for (int i = 0; i < 24; i++) {
+            float z = i * 0.2f, r = (0.25f + z * 0.33f) * Sat(t * 2), sp = t * 9 + i * 0.8f;
+            for (int j = 0; j < 3; j++)
+                Line3D(Around(V(g.x, g.y, g.z + z), r, sp + j * TAU / 3, 0), Around(V(g.x, g.y, g.z + z), r, sp + j * TAU / 3 + 1.3f, 0.12f),
+                       0.09f, Col(col, fade * 0.5f));
+        }
+        break;
+    case 10: case 12: {                     // hantaman
+        float hit = e.style == 10 ? 0.6f : 0.45f;
+        if (t > hit) Ring(g, (t - hit) * 7, 0.2f, Col(col, Sat(1 - (t - hit))));
+        else if (e.style == 10) { float k = 1 - t / 0.6f; Line3D(At(g, 6 * k + 0.8f, 12 * k + 2.2f), At(g, 9 * k + 2, 18 * k + 4), 0.45f, Col(col, 0.7f)); }
+        break; }
     }
 }
 
@@ -1127,7 +999,6 @@ static void Render(IDirect3DDevice9* dev) {
     UpdateNative();
     if (!any && !g_menu) return;
 
-    snprintf(g_imgDir, sizeof(g_imgDir), "%sKillFX_gambar\\", g_dir);
     if (!MakeTextures(dev)) return;
     IDirect3DStateBlock9* state = NULL;
     if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &state))) return;
