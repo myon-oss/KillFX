@@ -30,12 +30,12 @@ static int g_testKey = VK_END, g_menuKey = VK_INSERT;
 static const int STYLES = 16;
 static std::vector<uint8_t> g_wav[SOUNDS][4];
 static const int SOUND_MAX = SOUNDS + 3;       // OFF, OTOMATIS, ACAK, daftar, FILE
-enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_N };
-static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1 };
-static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0 };
-static const int OPT_MAX[O_N] = { 1, STYLES, 6, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1 };
-static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1 };
-static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT" };
+enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_N };
+static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1 };
+static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0 };
+static const int OPT_MAX[O_N] = { 1, STYLES, 6, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1 };
+static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1 };
+static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA" };
 static const char* STYLE_NAME[STYLES + 1] = { "KRISTAL", "PETIR", "API NERAKA", "LUBANG HITAM", "SAYAP MALAIKAT", "KEMBANG API", "PEDANG LANGIT", "BADAI ES", "IBLIS LAVA", "UFO CULIK",
     "METEOR", "TORNADO", "PALU RAKSASA", "GURITA LAUT", "MATRIX", "KUBURAN", "ACAK" };
 static const char* SOUND_NAME[SOUND_MAX + 1] = { "OFF", "OTOMATIS", "ACAK", "KRISTAL", "PETIR", "API", "SEDOTAN VOID", "MALAIKAT",
@@ -122,7 +122,7 @@ static Vec3 VictimPos() {
 }
 
 // ---------------------------------------------------------------- efek
-struct Effect { bool on, needName; float age; Vec3 pos; int level, style; char victim[25]; };
+struct Effect { bool on, needName; float age; Vec3 pos; int level, style; char victim[25]; unsigned fired; };
 static Effect g_fx[6];
 static int g_next, g_streak;
 static DWORD g_lastKill;
@@ -164,7 +164,7 @@ static void Spawn(const char* victim, const Vec3& pos, bool needName) {
     g_streak = (g_lastKill && now - g_lastKill < 8000) ? g_streak + 1 : 1;
     g_lastKill = now;
     Effect& e = g_fx[g_next++ % 6];
-    e.on = true; e.needName = needName; e.age = 0; e.pos = pos;
+    e.on = true; e.fired = 0; e.needName = needName; e.age = 0; e.pos = pos;
     e.level = g_streak > 4 ? 3 : g_streak - 1;
     e.style = g_opt[O_STYLE] >= STYLES ? (int)((now / 7) % STYLES) : g_opt[O_STYLE];
     snprintf(e.victim, sizeof(e.victim), "%s", victim);
@@ -213,6 +213,64 @@ static void TrackTargets(float sw, float sh) {
     if (aimed >= 0) g_touched[aimed] = now;
 }
 
+// ---------------------------------------------------------------- partikel asli GTA SA 1.0 US
+// Hanya visual: tidak ada damage. Sumber nama: effects.fxp
+struct FxEvent { int style; float at; const char* name; float dx, dz, life; };
+static const FxEvent EVENTS[] = {
+    { 0, 0, "camflash", 0, 0, 1 }, { 0, 0, "explosion_small", 0, -0.8f, 2 },
+    { 1, 0, "explosion_small", 0, -0.8f, 2 }, { 1, 0, "shootlight", 0, 1, 1 }, { 1, 0.3f, "camflash", 0, 0, 1 },
+    { 2, 0, "explosion_molotov", 0, -0.9f, 3 }, { 2, 0, "fire_large", 0, -0.9f, 2.3f },
+    { 3, 0, "riot_smoke", 0, -0.5f, 2 }, { 3, 2.55f, "explosion_large", 0, 0.8f, 3 },
+    { 4, 0, "camflash", 0, 0.5f, 1 }, { 4, 0, "smoke_flare", 0, -0.9f, 2 },
+    { 5, 0, "explosion_small", 0, 1.8f, 2 }, { 5, 0.3f, "explosion_small", 1.2f, 2.8f, 2 }, { 5, 0.6f, "explosion_small", -1.2f, 3.4f, 2 },
+    { 6, 0.18f, "explosion_medium", 0, -0.8f, 2.5f },
+    { 7, 0, "extinguisher", 0, 0, 1.5f }, { 7, 0, "water_splash_big", 0, -0.8f, 2 },
+    { 8, 0, "fire_large", 1.4f, -0.9f, 4 }, { 8, 0, "fire_large", -1.4f, -0.9f, 4 },
+    { 8, 1.0f, "explosion_molotov", 0, -0.9f, 3 }, { 8, 3.5f, "explosion_fuel_car", 0, -0.9f, 3 },
+    { 9, 0.7f, "camflash", 0, 0, 1 }, { 9, 0.9f, "heli_dust", 0, -0.9f, 2 }, { 9, 3.5f, "explosion_small", 0, 4.2f, 2 },
+    { 10, 0.6f, "explosion_fuel_car", 0, -0.9f, 4 }, { 10, 0.6f, "fire_med", 0, -0.9f, 2.2f },
+    { 11, 0, "heli_dust", 0, -0.9f, 2.8f }, { 11, 0.2f, "riot_smoke", 0, -0.9f, 2.5f },
+    { 12, 0.45f, "explosion_medium", 0, -0.9f, 2.5f },
+    { 13, 0, "water_splash_big", 0, -0.9f, 2.5f }, { 13, 1.9f, "water_splash_big", 0, -0.9f, 1 },
+    { 14, 0, "camflash", 0, 0, 1 }, { 14, 0, "shootlight", 0, 0.5f, 1 },
+    { 15, 0, "smoke_flare", 0, -0.9f, 2.8f }, { 15, 0, "explosion_small", 0, -0.9f, 2 },
+};
+struct LiveFx { void* sys; DWORD until; };
+static LiveFx g_live[48];
+typedef void*(__thiscall* CreateFx_t)(void*, const char*, Vec3*, void*, unsigned char);
+typedef void(__thiscall* FxCall_t)(void*);
+
+static void UpdateNative() {
+    DWORD now = GetTickCount();
+    for (int i = 0; i < 48; i++)
+        if (g_live[i].sys && (int)(now - g_live[i].until) >= 0) {
+            ((FxCall_t)0x4AA3F0)(g_live[i].sys);        // FxSystem_c::Kill
+            g_live[i].sys = NULL;
+        }
+    if (!g_opt[O_REAL]) return;
+    for (int i = 0; i < 6; i++) {
+        Effect& e = g_fx[i];
+        if (!e.on) continue;
+        int n = 0;
+        for (int k = 0; k < (int)(sizeof(EVENTS) / sizeof(EVENTS[0])); k++) {
+            const FxEvent& ev = EVENTS[k];
+            if (ev.style != e.style) continue;
+            unsigned bit = 1u << n++;
+            if ((e.fired & bit) || e.age < ev.at * g_opt[O_TIME] / 100.0f) continue;
+            e.fired |= bit;
+            int slot = 0;
+            while (slot < 48 && g_live[slot].sys) slot++;
+            if (slot == 48) continue;
+            Vec3 p = V(e.pos.x + ev.dx, e.pos.y, e.pos.z + ev.dz);
+            void* sys = ((CreateFx_t)0x4A9BE0)((void*)0xA9AE80, ev.name, &p, NULL, 1);
+            if (!sys) continue;
+            ((FxCall_t)0x4AA2F0)(sys);                  // FxSystem_c::Play
+            g_live[slot].sys = sys;
+            g_live[slot].until = now + (DWORD)(ev.life * 1000);
+        }
+    }
+}
+
 // ---------------------------------------------------------------- deteksi kill
 #pragma pack(push, 1)
 struct KillEntry { char killer[25], victim[25]; DWORD cKiller, cVictim; BYTE weapon; };
@@ -249,38 +307,114 @@ static void CheckKills() {
 }
 
 // ---------------------------------------------------------------- menggambar
-struct Vtx { float x, y, z, rhw; DWORD c; };
+struct Vtx { float x, y, z, rhw; DWORD c; float u, v; };
 static IDirect3DDevice9* g_dev;
+static float g_sh = 720;
+enum { TX_WHITE, TX_GLOW, TX_SMOKE, TX_STAR, TX_N };
+static IDirect3DTexture9* g_tex[TX_N];
+static std::vector<Vtx> g_batch;
+static int g_cur = TX_WHITE;
+
+static float Clamp1(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+static float Noise(int x, int y) {
+    unsigned n = x * 374761393u + y * 668265263u;
+    n = (n ^ (n >> 13)) * 1274126177u;
+    return (n & 0xFFFF) / 65535.0f;
+}
+static float Smooth(float x, float y) {
+    int ix = (int)x, iy = (int)y;
+    float fx = x - ix, fy = y - iy;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = Noise(ix, iy) + (Noise(ix + 1, iy) - Noise(ix, iy)) * fx;
+    float b = Noise(ix, iy + 1) + (Noise(ix + 1, iy + 1) - Noise(ix, iy + 1)) * fx;
+    return a + (b - a) * fy;
+}
+// tekstur dibuat lewat kode; pool MANAGED aman saat alt-tab
+static bool MakeTextures(IDirect3DDevice9* dev) {
+    static IDirect3DDevice9* owner;
+    if (owner == dev) return true;
+    for (int k = 0; k < TX_N; k++) {
+        if (FAILED(dev->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_tex[k], NULL))) return false;
+        D3DLOCKED_RECT lr;
+        if (FAILED(g_tex[k]->LockRect(0, &lr, NULL, 0))) return false;
+        for (int y = 0; y < 64; y++) {
+            DWORD* row = (DWORD*)((BYTE*)lr.pBits + y * lr.Pitch);
+            for (int x = 0; x < 64; x++) {
+                float dx = (x - 31.5f) / 31.5f, dy = (y - 31.5f) / 31.5f;
+                float d = sqrtf(dx * dx + dy * dy), a = 1;
+                float soft = Clamp1(1 - d);
+                if (k == TX_GLOW) a = Clamp1(soft * soft * 1.3f + Clamp1((0.35f - d) * 3));
+                if (k == TX_SMOKE) a = Clamp1(soft * 1.8f) * Clamp1(Smooth(x / 9.0f, y / 9.0f) * 0.8f + Smooth(x / 4.0f, y / 4.0f) * 0.5f);
+                if (k == TX_STAR) a = Clamp1(soft * soft * soft + Clamp1(1 - fabsf(dx) * 14) * soft + Clamp1(1 - fabsf(dy) * 14) * soft);
+                row[x] = ((DWORD)(a * 255) << 24) | 0xFFFFFF;
+            }
+        }
+        g_tex[k]->UnlockRect(0);
+    }
+    owner = dev;
+    return true;
+}
+static void Flush() {
+    if (g_batch.empty()) return;
+    g_dev->SetTexture(0, g_tex[g_cur]);
+    g_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(g_batch.size() / 3), &g_batch[0], sizeof(Vtx));
+    g_batch.clear();
+}
+static void Use(int tex) {
+    if (tex != g_cur || g_batch.size() > 9000) { Flush(); g_cur = tex; }
+}
+static void Put(float x, float y, DWORD c, float u, float v) {
+    Vtx p = { x, y, 0, 1, c, u, v };
+    g_batch.push_back(p);
+}
 
 static DWORD Col(DWORD rgb, float a) {
-    if (a < 0) a = 0;
-    if (a > 1) a = 1;
-    return ((DWORD)(a * 255) << 24) | rgb;
+    return ((DWORD)(Clamp1(a) * 255) << 24) | rgb;
 }
 static void Tri(float x1, float y1, float x2, float y2, float x3, float y3, DWORD a, DWORD b, DWORD c) {
-    Vtx v[3] = { { x1, y1, 0, 1, a }, { x2, y2, 0, 1, b }, { x3, y3, 0, 1, c } };
-    g_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, v, sizeof(Vtx));
+    Use(TX_WHITE);
+    Put(x1, y1, a, 0.5f, 0.5f); Put(x2, y2, b, 0.5f, 0.5f); Put(x3, y3, c, 0.5f, 0.5f);
 }
 static void Rect(float x, float y, float w, float h, DWORD top, DWORD bottom) {
     Tri(x, y, x + w, y, x, y + h, top, top, bottom);
     Tri(x + w, y, x + w, y + h, x, y + h, top, bottom, bottom);
 }
+// empat titik: urutan kiri-atas, kanan-atas, kiri-bawah, kanan-bawah
+static void Quad(int tex, const float* p, DWORD c, float u0, float u1) {
+    Use(tex);
+    Put(p[0], p[1], c, u0, 0); Put(p[2], p[3], c, u1, 0); Put(p[4], p[5], c, u0, 1);
+    Put(p[2], p[3], c, u1, 0); Put(p[6], p[7], c, u1, 1); Put(p[4], p[5], c, u0, 1);
+}
+// garis lembut berujung bulat
 static void Line2D(float x1, float y1, float x2, float y2, float t, DWORD c) {
     float dx = x2 - x1, dy = y2 - y1, len = sqrtf(dx * dx + dy * dy);
-    if (len < 0.1f) return;
-    float nx = -dy / len * t, ny = dx / len * t;
-    DWORD edge = c & 0x00FFFFFF;            // tepi transparan = efek glow
-    Tri(x1, y1, x2, y2, x1 + nx, y1 + ny, c, c, edge);
-    Tri(x2, y2, x2 + nx, y2 + ny, x1 + nx, y1 + ny, c, edge, edge);
-    Tri(x1, y1, x2, y2, x1 - nx, y1 - ny, c, c, edge);
-    Tri(x2, y2, x2 - nx, y2 - ny, x1 - nx, y1 - ny, c, edge, edge);
+    if (len < 0.01f) { dx = 1; dy = 0; len = 1; }
+    float r = t * 1.5f, ex = dx / len * r, ey = dy / len * r, nx = -ey, ny = ex;
+    float a[8] = { x1 - ex + nx, y1 - ey + ny, x1 + nx, y1 + ny, x1 - ex - nx, y1 - ey - ny, x1 - nx, y1 - ny };
+    float m[8] = { x1 + nx, y1 + ny, x2 + nx, y2 + ny, x1 - nx, y1 - ny, x2 - nx, y2 - ny };
+    float b[8] = { x2 + nx, y2 + ny, x2 + ex + nx, y2 + ey + ny, x2 - nx, y2 - ny, x2 + ex - nx, y2 + ey - ny };
+    Quad(TX_GLOW, a, c, 0, 0.5f);
+    Quad(TX_GLOW, m, c, 0.5f, 0.5f);
+    Quad(TX_GLOW, b, c, 0.5f, 1);
 }
+
 static Vec3 g_origin;
 static float g_scale = 1;
 static bool ProjectFx(const Vec3& p, Vec3& out, float& ppu) {
     Vec3 q = V(g_origin.x + (p.x - g_origin.x) * g_scale, g_origin.y + (p.y - g_origin.y) * g_scale,
                g_origin.z - 0.95f + (p.z - g_origin.z + 0.95f) * g_scale);
     return Project(q, out, ppu);
+}
+// gambar partikel yang selalu menghadap kamera
+static void Sprite(const Vec3& pos, float size, DWORD c, int tex, float rot) {
+    Vec3 s; float ppu;
+    if (!ProjectFx(pos, s, ppu)) return;
+    float r = size * g_scale * ppu;
+    if (r > g_sh * 0.45f) r = g_sh * 0.45f;
+    float cs = cosf(rot) * r, sn = sinf(rot) * r;
+    float p[8] = { s.x - cs + sn, s.y - sn - cs, s.x + cs + sn, s.y + sn - cs,
+                   s.x - cs - sn, s.y - sn + cs, s.x + cs - sn, s.y + sn + cs };
+    Quad(tex, p, c, 0, 1);
 }
 static void Line3D(const Vec3& a, const Vec3& b, float width, DWORD c) {
     Vec3 sa, sb; float pa, pb;
@@ -298,19 +432,63 @@ static void Tri3D(const Vec3& a, const Vec3& b, const Vec3& c, DWORD ca, DWORD c
     Vec3 x, y, z; float p;
     if (ProjectFx(a, x, p) && ProjectFx(b, y, p) && ProjectFx(c, z, p)) Tri(x.x, x.y, y.x, y.y, z.x, z.y, ca, cb, cc);
 }
+static void Blend(bool glow) {
+    Flush();
+    g_dev->SetRenderState(D3DRS_DESTBLEND, glow ? D3DBLEND_ONE : D3DBLEND_INVSRCALPHA);
+}
 static void Ring(const Vec3& c, float rad, float w, DWORD col) {
-    for (int i = 0; i < 36; i++)
-        Line3D(Around(c, rad, i * 6.2831853f / 36, 0), Around(c, rad, (i + 1) * 6.2831853f / 36, 0), w, col);
+    float inner = rad - w * 2, outer = rad + w * 2;
+    if (inner < 0) inner = 0;
+    for (int i = 0; i < 48; i++) {
+        float a1 = i * 6.2831853f / 48, a2 = (i + 1) * 6.2831853f / 48, p[8], ppu;
+        Vec3 v[4] = { Around(c, outer, a1, 0), Around(c, outer, a2, 0), Around(c, inner, a1, 0), Around(c, inner, a2, 0) };
+        int k = 0;
+        for (; k < 4; k++) {
+            Vec3 s;
+            if (!ProjectFx(v[k], s, ppu)) break;
+            p[k * 2] = s.x; p[k * 2 + 1] = s.y;
+        }
+        if (k == 4) Quad(TX_GLOW, p, col, 0.5f, 0.5f);
+    }
 }
 static void Shards(const Vec3& o, float t, int n, float power, float grav, float size, DWORD col, float a) {
     for (int i = 0; i < n; i++) {
         float ang = i * 2.39996f, sp = power * (0.5f + (i % 7) * 0.13f), up = power * (0.5f + (i % 5) * 0.3f);
-        float z = up * t - grav * t * t;
-        if (z < -0.9f) z = -0.9f;
-        Vec3 c = Around(o, sp * (1 - expf(-t * 1.8f)), ang, z);
-        float spin = t * 9 + i;
-        Tri3D(Around(c, size, spin, 0), Around(c, size, spin + 2.1f, size * 0.6f), Around(c, size, spin + 4.2f, -size * 0.6f),
-              Col(0xFFFFFF, a), Col(col, a), Col(col, a * 0.5f));
+        Vec3 p[2];
+        for (int k = 0; k < 2; k++) {
+            float u = t - (1 - k) * 0.06f;
+            if (u < 0) u = 0;
+            float z = up * u - grav * u * u;
+            if (z < -0.9f) z = -0.9f;
+            p[k] = Around(o, sp * (1 - expf(-u * 1.8f)), ang, z);
+        }
+        Line3D(p[0], p[1], size * 0.35f, Col(col, a));
+        Sprite(p[1], size * 1.6f, Col(col, a), TX_GLOW, 0);
+        if (i % 3 == 0) Sprite(p[1], size * 2.8f, Col(0xFFFFFF, a * (0.5f + 0.5f * sinf(t * 20 + i))), TX_STAR, t * 3 + i);
+    }
+}
+// lapisan dasar semua efek: kilatan, asap, bara, cahaya tanah
+static void Burst(const Vec3& o, float t, int n, DWORD col, float fade) {
+    Vec3 c = o; c.z += 0.2f;
+    Blend(false);
+    for (int i = 0; i < 14; i++) {
+        float ang = i * 2.39996f, r = (0.3f + (i % 5) * 0.28f) * (1 - expf(-t * 3));
+        Vec3 p = Around(o, r, ang, -0.6f + (i % 3) * 0.25f + t * (0.25f + (i % 4) * 0.12f));
+        Sprite(p, 0.4f + t * 0.45f, Col(i % 2 ? 0x25222A : 0x3A3238, 0.55f * fade * Clamp1(t * 8)), TX_SMOKE, i + t * (i % 2 ? 0.7f : -0.5f));
+    }
+    Blend(true);
+    if (t < 0.35f) {
+        float k = 1 - t / 0.35f;
+        Sprite(c, 1.0f + t * 7, Col(0xFFFFFF, k), TX_GLOW, 0);
+        Sprite(c, 3.5f, Col(col, k), TX_STAR, t * 2);
+    }
+    Sprite(c, 2.2f, Col(col, 0.55f * fade), TX_GLOW, 0);
+    Sprite(V(o.x, o.y, o.z - 0.8f), 1.8f, Col(col, 0.5f * fade), TX_GLOW, 0);
+    Shards(o, t, n, 3.2f, 3.5f, 0.07f, col, fade * Clamp1((2.0f - t) * 1.5f));
+    for (int i = 0; i < n; i++) {           // bara melayang naik
+        float k = fmodf(t * 0.5f + i * 0.0917f, 1.0f);
+        Vec3 p = Around(o, 0.3f + (i % 9) * 0.16f, i * 2.4f + t, -0.9f + k * 3.0f);
+        Sprite(p, 0.06f * (1 - k), Col(col, (1 - k) * fade), TX_GLOW, 0);
     }
 }
 
@@ -325,7 +503,6 @@ static void FaceCamera(const Vec3& o) {
     if (len > 0.01f) g_right = V(dy / len, -dx / len, 0);
 }
 static Vec3 At(const Vec3& c, float x, float z) { return V(c.x + g_right.x * x, c.y + g_right.y * x, c.z + z); }
-static void Blend(bool glow) { g_dev->SetRenderState(D3DRS_DESTBLEND, glow ? D3DBLEND_ONE : D3DBLEND_INVSRCALPHA); }
 static void Limb(const Vec3& c, float x1, float z1, float x2, float z2, float w, DWORD col) {
     Line3D(At(c, x1, z1), At(c, x2, z2), w, col);
 }
@@ -386,6 +563,11 @@ static void SceneDemon(const Vec3& o, float t) {
         for (int side = -1; side <= 1; side += 2)
             Limb(d, side * 0.28f, 1.68f, side * 0.1f, 1.58f, 0.07f, Col(0xFFE000, a));  // mata
         Limb(d, -0.2f, 1.32f, 0.2f, 1.32f, 0.04f, Col(0xFF3000, a));                    // mulut
+        for (int side = -1; side <= 1; side += 2) Sprite(At(d, side * 0.19f, 1.63f), 0.3f, Col(0xFFC000, a), TX_STAR, 0);
+        for (int i = 0; i < 22; i++) {                                                  // api di sekitar iblis
+            float k = fmodf(t * 1.4f + i * 0.137f, 1.0f);
+            Sprite(At(d, sinf(i * 7.3f) * 1.3f, -0.6f + k * 2.6f), 0.5f * (1 - k), Col(k < 0.4f ? 0xFF8010 : 0xB01000, a * (1 - k) * 0.7f), TX_SMOKE, i + t * 4);
+        }
         float grab = Sat((t - 1.8f) / 0.65f);
         for (int side = -1; side <= 1; side += 2) {                                     // tangan & cakar
             Vec3 sh = At(d, side * 0.75f, 1.05f), idle = At(d, side * 1.5f, 0.7f), hold = At(soul, side * 0.22f, -0.05f);
@@ -577,6 +759,8 @@ static void DrawWorld(const Effect& e, DWORD col) {
     if (t < 0.6f) Ring(V(g.x, g.y, g.z + 0.05f), 0.6f + t * 6, 0.1f, Col(col, 1 - t / 0.6f));
     if (t < 0.25f) Line3D(g, V(g.x, g.y, g.z + 2.5f), 0.7f, Col(0xFFFFFF, 1 - t * 4));
 
+    if (!g_opt[O_REAL]) Burst(o, t, n, col, fade);   // lapisan kartun hanya jika partikel asli mati
+
     switch (e.style) {
     case 0:                                 // kristal
         Shards(o, t, n + 8, 2.6f, 4.9f, 0.12f, col, fade);
@@ -608,7 +792,7 @@ static void DrawWorld(const Effect& e, DWORD col) {
         for (int i = 0; i < n * 2; i++) {
             float k = fmodf(t * 1.6f + i * 0.137f, 1.0f), r = (0.2f + (i % 9) * 0.11f) * (1 - k * 0.6f);
             Vec3 p = Around(g, r * (0.5f + boom), i * 2.4f + k, k * 2.8f);
-            Line3D(p, V(p.x, p.y, p.z + 0.4f), 0.16f * (1 - k), Col(k < 0.3f ? 0xFFE060 : col, (1 - k) * fade));
+            Sprite(p, 0.45f * (1 - k * 0.6f), Col(k < 0.25f ? 0xFFE060 : (k < 0.6f ? col : 0xC01800), (1 - k) * fade * 0.8f), TX_SMOKE, i + t * 3);
         }
         Ring(V(g.x, g.y, g.z + 0.05f), 1.4f * boom, 0.2f, Col(0xFF2000, fade));
         break;
@@ -692,9 +876,18 @@ static void Text(const char* s, float cx, float y, float px, DWORD c) {
             else if (ch != ' ') Rect(x, y + 6 * px, 5 * px, px, c, c);
             continue;
         }
+        #define LIT(i, j) ((i) >= 0 && (i) < 5 && (j) < 7 && (FONT[g][i] & (1 << (j))))
         for (int i = 0; i < 5; i++)
-            for (int j = 0; j < 7; j++)
-                if (FONT[g][i] & (1 << j)) Rect(x + i * px, y + j * px, px, px, c, c);
+            for (int j = 0; j < 7; j++) {
+                if (!LIT(i, j)) continue;
+                float x1 = x + (i + 0.5f) * px, y1 = y + (j + 0.5f) * px, t = px * 0.55f;
+                Line2D(x1, y1, x1, y1, t, c);
+                if (LIT(i + 1, j)) Line2D(x1, y1, x1 + px, y1, t, c);
+                if (LIT(i, j + 1)) Line2D(x1, y1, x1, y1 + px, t, c);
+                if (LIT(i + 1, j + 1) && !LIT(i + 1, j) && !LIT(i, j + 1)) Line2D(x1, y1, x1 + px, y1 + px, t, c);
+                if (LIT(i - 1, j + 1) && !LIT(i - 1, j) && !LIT(i, j + 1)) Line2D(x1, y1, x1 - px, y1 + px, t, c);
+            }
+        #undef LIT
     }
 }
 
@@ -798,8 +991,10 @@ static void Render(IDirect3DDevice9* dev) {
         g_fx[i].age += dt;
         if (g_fx[i].age > Life(g_fx[i].style) * g_opt[O_TIME] / 100.0f) g_fx[i].on = false; else any = true;
     }
+    UpdateNative();
     if (!any && !g_menu) return;
 
+    if (!MakeTextures(dev)) return;
     IDirect3DStateBlock9* state = NULL;
     if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &state))) return;
     IDirect3DSurface9 *oldRt = NULL, *back = NULL;
@@ -808,10 +1003,13 @@ static void Render(IDirect3DDevice9* dev) {
     if (back) dev->SetRenderTarget(0, back);
     bool began = SUCCEEDED(dev->BeginScene());
     g_dev = dev;
+    g_sh = sh;
+    g_batch.clear();
+    g_cur = TX_WHITE;
     dev->SetPixelShader(NULL);
     dev->SetVertexShader(NULL);
     dev->SetTexture(0, NULL);
-    dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
     dev->SetRenderState(D3DRS_ZENABLE, FALSE);
     dev->SetRenderState(D3DRS_LIGHTING, FALSE);
     dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
@@ -822,19 +1020,32 @@ static void Render(IDirect3DDevice9* dev) {
     dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
     dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
-    dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-    dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-    dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-    dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+    dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+    dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+    dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    dev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+    dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
     dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
 
-    dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);          // cahaya menyala
+    Blend(true);                                                 // cahaya menyala
     for (int i = 0; i < 6; i++) if (g_fx[i].on) DrawWorld(g_fx[i], FxColor(g_fx[i]));
-    dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);  // HUD
+    Blend(false);                                                // HUD
     Effect* newest = &g_fx[(g_next + 5) % 6];
     if (newest->on) DrawHud(*newest, sw, sh);
     if (g_menu) DrawMenu(sw, sh);
 
+    Flush();
     if (began) dev->EndScene();
     if (oldRt) { dev->SetRenderTarget(0, oldRt); oldRt->Release(); }
     if (back) back->Release();
