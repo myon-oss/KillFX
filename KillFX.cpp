@@ -107,13 +107,21 @@ static bool Project(const Vec3& world, Vec3& scr, float& ppu) {
 
 static int g_spawnPed = -1, g_aimPed = -1, g_hitPed = -1;
 static Vec3 g_aimPos, g_hitPos;
+static Vec3 g_seen[1000], g_before[1000];
+static DWORD g_jumpTime[1000];
+static int g_source;                        // 0 tebakan, 1 nama, 2 bidikan, 3 peluru
 static DWORD g_aimTime, g_hitTime;
 
 static Vec3 VictimPos() {
     DWORD now = GetTickCount();
     g_spawnPed = -1;
+    g_source = 3;
+    if (g_hitTime && now - g_hitTime < 1500) { g_spawnPed = g_hitPed; return g_hitPos; }
+    g_source = 2;
     if (g_aimTime && now - g_aimTime < 4000) { g_spawnPed = g_aimPed; return g_aimPos; }
+    g_source = 3;
     if (g_hitTime && now - g_hitTime < 4000) { g_spawnPed = g_hitPed; return g_hitPos; }
+    g_source = 0;
     Vec3 p = V(0, 0, 0);                    // cadangan: di depan kamera
     EntityPos(LocalPed(), p);
     uintptr_t cam = Read<uintptr_t>(0xB6F028 + 0x14);
@@ -269,6 +277,13 @@ static float GroundZ(const Vec3& p) {
     return found ? z + 1.0f : p.z;
 }
 
+// posisi tempat ped itu mati (bukan tempat dia respawn)
+static bool DeathPos(int i, Vec3& out) {
+    if (i < 0 || i >= 1000 || !EntityPos(Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + i * 0x7C4, out)) return false;
+    if (g_jumpTime[i] && GetTickCount() - g_jumpTime[i] < 8000) out = g_before[i];
+    return true;
+}
+
 static void Spawn(const char* victim, const Vec3& pos, bool needName) {
     if (!g_opt[O_ON]) return;
     DWORD now = GetTickCount();
@@ -283,6 +298,8 @@ static void Spawn(const char* victim, const Vec3& pos, bool needName) {
     e.level = g_streak > 4 ? 3 : g_streak - 1;
     e.style = g_opt[O_STYLE] >= STYLES ? (int)((now / 7) % STYLES) : g_opt[O_STYLE];
     snprintf(e.victim, sizeof(e.victim), "%s", victim);
+    int named = PedByName(victim);
+    if (named >= 0) { Vec3 real; if (DeathPos(named, real)) { e.pos = real; g_source = 1; } }
     e.pos.z = GroundZ(e.pos);
     if (Lifts(e.style)) e.clone = MakeClone(e.ped, e.pos, e.cloneFlag);
     PlayKillSound(e.style, e.level);
@@ -311,6 +328,9 @@ static void TrackTargets(float sw, float sh) {
         bool dead = st == 54 || st == 55 || Read<float>(ped + 0x540, 100.0f) <= 0.0f;
         bool justDied = dead && g_life[i] == 1;
         g_life[i] = dead ? 2 : 1;
+        float mx = p.x - g_seen[i].x, my = p.y - g_seen[i].y, mz = p.z - g_seen[i].z;
+        if (mx * mx + my * my + mz * mz > 15 * 15) { g_before[i] = g_seen[i]; g_jumpTime[i] = now; }    // respawn / teleport
+        g_seen[i] = p;
         float dx = p.x - mine.x, dy = p.y - mine.y, dz = p.z - mine.z;
         float dist = dx * dx + dy * dy + dz * dz;
         if (dist > 200.0f * 200.0f) continue;
@@ -323,7 +343,10 @@ static void TrackTargets(float sw, float sh) {
             nearest = dist; g_hitPos = p; g_hitTime = now; g_hitPed = i;
         }
         if (attacking && Project(p, s, ppu)) {
-            float d = sqrtf((s.x - sw / 2) * (s.x - sw / 2) + (s.y - sh / 2) * (s.y - sh / 2));
+            float chx = Read<float>(0xB6EC14, 0.53f), chy = Read<float>(0xB6EC10, 0.4f);
+            if (!(chx > 0.3f && chx < 0.7f)) chx = 0.53f;
+            if (!(chy > 0.3f && chy < 0.7f)) chy = 0.4f;
+            float d = sqrtf((s.x - sw * chx) * (s.x - sw * chx) + (s.y - sh * chy) * (s.y - sh * chy));
             if (d < best) { best = d; aimed = i; g_aimPos = p; g_aimTime = now; g_aimPed = i; }
         }
     }
@@ -419,7 +442,7 @@ static void CheckKills() {
                     int named = PedByName(victim);
                     if (named >= 0 && named != wait->ped) {
                         wait->ped = named;
-                        Vec3 at; if (EntityPos(Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + named * 0x7C4, at)) { wait->pos = at; wait->pos.z = GroundZ(at); }
+                        Vec3 at; if (DeathPos(named, at)) { wait->pos = at; wait->pos.z = GroundZ(at); g_source = 1; }
                         Release(*wait);
                         if (Lifts(wait->style)) wait->clone = MakeClone(named, wait->pos, wait->cloneFlag);
                     }
@@ -928,6 +951,202 @@ static void Carry(Effect& e) {
     Pose(e.clone, gone ? hidden : p, yaw, pitch, roll);
 }
 
+// arah tiap anggota badan: x = kanan, y = depan, z = atas
+struct Body { Vec3 torso, uaR, faR, uaL, faL, thR, caR, thL, caL; };
+static Body Stand() {
+    Body b = { V(0, 0, 1), V(0.25f, 0, -1), V(0.1f, 0.15f, -1), V(-0.25f, 0, -1), V(-0.1f, 0.15f, -1),
+               V(0.1f, 0, -1), V(0.05f, -0.05f, -1), V(-0.1f, 0, -1), V(-0.05f, -0.05f, -1) };
+    return b;
+}
+static void Arms(Body& b, Vec3 upper, Vec3 fore) { b.uaR = upper; b.faR = fore; b.uaL = V(-upper.x, upper.y, upper.z); b.faL = V(-fore.x, fore.y, fore.z); }
+static void Legs(Body& b, Vec3 thigh, Vec3 calf) { b.thR = thigh; b.caR = calf; b.thL = V(-thigh.x, thigh.y, thigh.z); b.caL = V(-calf.x, calf.y, calf.z); }
+static void Kick(Body& b, float t, float speed, float amp) {   // kaki meronta bergantian
+    float a = sinf(t * speed) * amp;
+    b.thR = V(0.15f, a, -1); b.caR = V(0.1f, a - 0.6f * amp, -1);
+    b.thL = V(-0.15f, -a, -1); b.caL = V(-0.1f, -a - 0.6f * amp, -1);
+}
+static void Flail(Body& b, float t, float speed) {              // tangan mengayuh panik
+    float a = t * speed;
+    b.uaR = V(0.8f, cosf(a), sinf(a)); b.faR = V(0.5f, cosf(a + 1), sinf(a + 1));
+    b.uaL = V(-0.8f, cosf(a + 3.1f), sinf(a + 3.1f)); b.faL = V(-0.5f, cosf(a + 4.1f), sinf(a + 4.1f));
+}
+
+// koreografi korban untuk tiap efek
+static Body KillPose(int style, float t) {
+    Body b = Stand();
+    switch (style) {
+    case 1:                                 // kesetrum
+        Arms(b, V(1, sinf(t * 47) * 0.4f, sinf(t * 39) * 0.6f), V(sinf(t * 53), 0.3f, sinf(t * 61)));
+        Legs(b, V(0.35f, sinf(t * 43) * 0.3f, -1), V(0.1f, sinf(t * 57) * 0.4f, -1));
+        b.torso = V(sinf(t * 45) * 0.2f, -0.35f, 1); break;
+    case 2: Flail(b, t, 17); Kick(b, t, 13, 0.6f); b.torso = V(sinf(t * 8) * 0.35f, 0.3f, 1); break;
+    case 3:                                 // tertarik memanjang ke pusaran
+        Arms(b, V(0.2f, 0.2f, 1), V(0.05f, 0.1f, 1)); Legs(b, V(0.05f, -0.15f, -1), V(0, -0.1f, -1)); b.torso = V(0, -0.2f, 1); break;
+    case 4:                                 // pasrah melayang, tangan terbentang
+        Arms(b, V(1, 0.1f, 0.05f + sinf(t * 2) * 0.15f), V(1, 0.15f, 0.2f)); Legs(b, V(0.03f, 0.12f, -1), V(0.02f, -0.25f, -1));
+        b.torso = V(0, -0.15f, 1); break;
+    case 8:
+        if (t < 1.8f) {                     // tergantung, meronta
+            Arms(b, V(0.55f, 0, 1), V(0.25f, 0.05f, 1)); Kick(b, t, 9, 0.55f); b.torso = V(sinf(t * 5) * 0.15f, 0, 1);
+        } else if (t < 2.7f) {              // dicengkeram: kejang, lutut tertekuk
+            Arms(b, V(0.9f, 0.4f, 0.5f + sinf(t * 25) * 0.3f), V(0.2f, 0.8f, 0.6f)); Legs(b, V(0.2f, 0.8f, -0.5f), V(0.1f, -0.6f, -0.8f));
+            b.torso = V(0, -0.4f, 1);
+        } else {                            // diseret: menggapai minta tolong
+            float r = sinf(t * 15) * 0.35f;
+            b.uaR = V(0.3f, 0.4f, 1 + r); b.faR = V(0.1f, 0.5f, 1); b.uaL = V(-0.3f, 0.4f, 1 - r); b.faL = V(-0.1f, 0.5f, 1);
+            Kick(b, t, 18, 0.8f); b.torso = V(0, 0.4f, 1);
+        }
+        break;
+    case 9: {                               // lemas diangkat sinar
+        float d = sinf(t * 2.2f) * 0.15f;
+        Arms(b, V(0.8f, d, -0.5f), V(0.3f, d + 0.1f, -1)); Legs(b, V(0.15f, d, -1), V(0.05f, -0.45f + d, -1)); b.torso = V(0, -0.55f, 1); break; }
+    case 10: Flail(b, t, 11); Kick(b, t, 8, 0.9f); b.torso = V(0, -0.5f, 1); break;
+    case 11: Flail(b, t, 14); Legs(b, V(0.6f, sinf(t * 7), -0.8f), V(0.2f, cosf(t * 9), -0.8f)); b.torso = V(sinf(t * 6) * 0.5f, 0, 1); break;
+    case 12:
+        if (t < 0.45f) { Arms(b, V(0.4f, 0.6f, 0.6f), V(-0.4f, 0.4f, 1)); Legs(b, V(0.25f, 0.6f, -0.8f), V(0.05f, -0.6f, -0.8f)); b.torso = V(0, 0.45f, 1); }
+        else { Arms(b, V(1, 0, 0.2f), V(0.6f, 0, 0.8f)); Legs(b, V(0.6f, 0, -0.8f), V(0.3f, 0, -1)); }
+        break;
+    case 13:                                // dililit: tangan menggapai, kaki menendang
+        b.uaR = V(0.4f, sinf(t * 7) * 0.5f, 1); b.faR = V(sinf(t * 9) * 0.6f, 0.3f, 1);
+        b.uaL = V(-0.7f, 0.5f, sinf(t * 8) * 0.6f); b.faL = V(-0.3f, 0.8f, sinf(t * 11) * 0.5f);
+        Kick(b, t, 12, 0.75f); b.torso = V(sinf(t * 6) * 0.3f, -0.25f, 1); break;
+    case 15: Arms(b, V(0.3f, 0.3f, -0.8f), V(-0.9f, 0.4f, 0.35f)); break;    // tangan bersedekap
+    case 14: Arms(b, V(1, 0, floorf(sinf(t * 9) * 3) * 0.33f), V(0, floorf(cosf(t * 7) * 2) * 0.5f, 1)); break;
+    default: Flail(b, t, 9); Kick(b, t, 7, 0.5f); b.torso = V(0, -0.25f, 1); break;
+    }
+    return b;
+}
+
+static const int EMOTES = 6;
+static const char* EMOTE_NAME[EMOTES] = { "GOYANG ASIK", "HORMAT", "SANG JUARA", "DAB", "DADAH", "KEPAK GARUDA" };
+static int g_emote = -1;
+static DWORD g_emoteStart;
+static Body EmotePose(int e, float t) {
+    Body b = Stand();
+    float s = sinf(t * 6.2f), c = cosf(t * 6.2f);
+    switch (e) {
+    case 0:                                 // goyang: pinggul dan tangan bergantian
+        b.torso = V(s * 0.25f, 0.05f, 1);
+        b.uaR = V(0.7f, 0.5f, -0.3f + s * 0.6f); b.faR = V(-0.1f, 0.7f, 0.6f + s * 0.4f);
+        b.uaL = V(-0.7f, 0.5f, -0.3f - s * 0.6f); b.faL = V(0.1f, 0.7f, 0.6f - s * 0.4f);
+        b.thR = V(0.15f, s > 0 ? s * 0.35f : 0, -1); b.caR = V(0.05f, s > 0 ? -s * 0.35f : 0, -1);
+        b.thL = V(-0.15f, s < 0 ? -s * 0.35f : 0, -1); b.caL = V(-0.05f, s < 0 ? s * 0.35f : 0, -1);
+        break;
+    case 1: b.uaR = V(1, 0.25f, 0.05f); b.faR = V(-0.85f, 0.15f, 0.55f); b.torso = V(0, -0.05f, 1); break;
+    case 2:                                 // dua tangan ke atas sambil memompa
+        Arms(b, V(0.6f, 0.1f, 0.8f + s * 0.2f), V(0.15f, 0.1f, 1)); b.torso = V(0, -0.15f, 1); break;
+    case 3:
+        b.uaR = V(1, 0.1f, 0.45f); b.faR = V(1, 0.1f, 0.5f); b.uaL = V(0.55f, 0.75f, 0.2f); b.faL = V(1, 0.15f, 0.45f);
+        b.torso = V(-0.15f, 0.25f, 1); Legs(b, V(0.3f, 0, -1), V(0.15f, 0, -1)); break;
+    case 4: b.uaR = V(1, 0.2f, 0.35f); b.faR = V(s * 0.55f, 0.15f, 1); b.torso = V(0.05f, 0, 1); break;
+    default:                                // kepak sayap
+        Arms(b, V(1, -0.15f, s * 0.75f), V(1, 0.1f, sinf(t * 6.2f - 0.7f) * 0.9f));
+        Legs(b, V(0.1f, 0.15f + c * 0.1f, -1), V(0.05f, -0.2f, -1)); b.torso = V(0, 0.2f + c * 0.08f, 1); break;
+    }
+    return b;
+}
+
+// ---- menggerakkan tulang: putar quaternion lokal agar anggota badan menghadap arah target
+static Vec3 Unit(Vec3 v) { float l = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z); return l > 1e-5f ? V(v.x / l, v.y / l, v.z / l) : V(0, 0, 1); }
+static float Dot3(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static int g_quatMode;                      // 1 atau 2, dikenali otomatis saat pertama dipakai
+
+static uintptr_t BoneMatrix(uintptr_t hier, int id) {
+    int n = Read<int>(hier + 4);
+    uintptr_t mats = Read<uintptr_t>(hier + 8), info = Read<uintptr_t>(hier + 0x10);
+    for (int i = 0; i < n && n < 100 && mats && info; i++)
+        if (Read<int>(info + i * 16) == id) return Readable((void*)(mats + i * 0x40), 0x40) ? mats + i * 0x40 : 0;
+    return 0;
+}
+static float* BoneQuat(uintptr_t ped, int id) {
+    for (int i = 0; i < 19; i++) {
+        uintptr_t frame = Read<uintptr_t>(ped + 0x490 + i * 4);
+        if (!frame || Read<int>(frame + 0x14, -1) != id) continue;
+        uintptr_t key = Read<uintptr_t>(frame + 0x10);
+        for (int off = 8; off >= 0; off -= 8) {
+            if (!key || !Readable((void*)(key + off), 16)) continue;
+            float* q = (float*)(key + off);
+            float len = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+            if (len > 0.9f && len < 1.1f) return q;          // pastikan benar-benar quaternion
+        }
+    }
+    return NULL;
+}
+static void Rotate(float* q, Vec3 axis, float angle, int mode) {
+    float s = sinf(angle / 2) * (mode == 2 ? -1 : 1), w = cosf(angle / 2);
+    float ax = axis.x * s, ay = axis.y * s, az = axis.z * s, x = q[0], y = q[1], z = q[2], r = q[3];
+    if (mode == 2) {                        // q * delta konjugat
+        q[0] = r * ax + x * w + y * az - z * ay; q[1] = r * ay - x * az + y * w + z * ax; q[2] = r * az + x * ay - y * ax + z * w;
+    } else {                                // delta * q
+        q[0] = w * x + ax * r + ay * z - az * y; q[1] = w * y - ax * z + ay * r + az * x; q[2] = w * z + ax * y - ay * x + az * r;
+    }
+    q[3] = w * r - ax * x - ay * y - az * z;
+}
+static void Update(uintptr_t ped) { ((void(__thiscall*)(void*))0x532B20)((void*)ped); }   // CEntity::UpdateRpHAnim
+
+static void Aim(uintptr_t ped, uintptr_t hier, int bone, int parent, int child, Vec3 want, float blend) {
+    float* q = BoneQuat(ped, bone);
+    uintptr_t mb = BoneMatrix(hier, bone), mc = BoneMatrix(hier, child), mp = BoneMatrix(hier, parent);
+    if (!q || !mb || !mc || !mp) return;
+    Vec3 a = *(Vec3*)(mb + 0x30), c = *(Vec3*)(mc + 0x30);
+    Vec3 cur = Unit(V(c.x - a.x, c.y - a.y, c.z - a.z));
+    want = Unit(want);
+    float d = Dot3(cur, want);
+    if (d > 0.999f || d != d) return;
+    float angle = acosf(d < -1 ? -1 : d) * blend;
+    Vec3 axis = Unit(V(cur.y * want.z - cur.z * want.y, cur.z * want.x - cur.x * want.z, cur.x * want.y - cur.y * want.x));
+    Vec3 local = V(Dot3(axis, *(Vec3*)mp), Dot3(axis, *(Vec3*)(mp + 0x10)), Dot3(axis, *(Vec3*)(mp + 0x20)));
+    local = Unit(local);
+    float old[4];
+    memcpy(old, q, 16);
+    Rotate(q, local, angle, g_quatMode ? g_quatMode : 1);
+    if (!g_quatMode && angle > 0.3f) {      // kalibrasi: apakah hasilnya mendekati target?
+        Update(ped);
+        a = *(Vec3*)(mb + 0x30); c = *(Vec3*)(mc + 0x30);
+        if (Dot3(Unit(V(c.x - a.x, c.y - a.y, c.z - a.z)), want) > d + 0.02f) g_quatMode = 1;
+        else { memcpy(q, old, 16); Rotate(q, local, angle, 2); g_quatMode = 2; }
+    }
+}
+static void ApplyBody(uintptr_t ped, const Body& b, float blend) {
+    uintptr_t clump = Read<uintptr_t>(ped + 0x18), mat = Read<uintptr_t>(ped + 0x14);
+    if (!clump || !mat || !Readable((void*)mat, 0x40)) return;
+    uintptr_t hier = ((uintptr_t(__cdecl*)(uintptr_t))0x734A40)(clump);
+    if (!hier) return;
+    const Vec3 r = *(Vec3*)mat, f = *(Vec3*)(mat + 0x10), u = *(Vec3*)(mat + 0x20);
+    #define W(v) V(r.x * (v).x + f.x * (v).y + u.x * (v).z, r.y * (v).x + f.y * (v).y + u.y * (v).z, r.z * (v).x + f.z * (v).y + u.z * (v).z)
+    Aim(ped, hier, 2, 1, 5, W(b.torso), blend);
+    Update(ped);
+    Aim(ped, hier, 22, 21, 23, W(b.uaR), blend);
+    Aim(ped, hier, 32, 31, 33, W(b.uaL), blend);
+    Aim(ped, hier, 41, 1, 42, W(b.thL), blend);
+    Aim(ped, hier, 51, 1, 52, W(b.thR), blend);
+    Update(ped);
+    Aim(ped, hier, 23, 22, 24, W(b.faR), blend);
+    Aim(ped, hier, 33, 32, 34, W(b.faL), blend);
+    Aim(ped, hier, 42, 41, 43, W(b.caL), blend);
+    Aim(ped, hier, 52, 51, 53, W(b.caR), blend);
+    Update(ped);
+    #undef W
+}
+// dipanggil setiap frame tepat sebelum game menggambar dunia
+static void ApplyPoses() {
+    if (Read<BYTE>(0xBA67A4)) return;
+    for (int i = 0; i < 6; i++) {
+        const Effect& e = g_fx[i];
+        if (!e.on || !CloneAlive(e)) continue;
+        float t = e.age * 100.0f / g_opt[O_TIME];
+        ApplyBody(e.clone, KillPose(e.style, t), Sat(t * 6));
+    }
+    if (g_emote >= 0 && LocalPed()) {
+        float t = (GetTickCount() - g_emoteStart) / 1000.0f;
+        ApplyBody(LocalPed(), EmotePose(g_emote, t), Sat(t * 3));
+    }
+}
+static void StartEmote(int e) {
+    g_emote = e;
+    g_emoteStart = GetTickCount();
+    if (LocalPed()) Animate(LocalPed(), "IDLE_stance");
+}
 static void DrawWorld(const Effect& e, DWORD col) {
     const float t = e.age * 100.0f / g_opt[O_TIME];
     const float fade = t < 1.6f ? 1 : Sat(1 - (t - 1.6f) / 0.9f);
@@ -937,6 +1156,19 @@ static void DrawWorld(const Effect& e, DWORD col) {
     FaceCamera(o);
     g_scale = g_opt[O_SIZE] / 100.0f * (1 + e.level * 0.08f);
     if (t < 0.6f) Ring(V(g.x, g.y, g.z + 0.05f), 0.6f + t * 6, 0.1f, Col(col, 1 - t / 0.6f));
+    if (t < 2.2f) {                         // lingkaran sihir berputar di tanah
+        float in = Sat(t * 5) * Sat((2.2f - t) * 2), rad = 1.7f * (1 - (1 - Sat(t * 3)) * (1 - Sat(t * 3)));
+        const Vec3 f = V(g.x, g.y, g.z + 0.06f);
+        Ring(f, rad, 0.05f, Col(col, in));
+        Ring(f, rad * 0.72f, 0.025f, Col(0xFFFFFF, in * 0.8f));
+        for (int i = 0; i < 6; i++)
+            Line3D(Around(f, rad, t * 1.5f + i * TAU / 6, 0), Around(f, rad, t * 1.5f + (i + 2) * TAU / 6, 0), 0.02f, Col(col, in * 0.7f));
+        for (int i = 0; i < 12; i++) {
+            Vec3 q = Around(f, rad * 0.86f, -t * 2 + i * TAU / 12, 0);
+            Sprite(q, 0.09f, Col(0xFFFFFF, in), TX_STAR, t * 3);
+        }
+        if (t < 0.5f) Line3D(f, V(f.x, f.y, f.z + 8), 0.45f * (1 - t * 2), Col(col, 1 - t * 2));
+    }
     if (!g_opt[O_REAL]) Burst(o, t, n, col, fade);
 
     if (e.style == 9) {                     // sinar penculik
@@ -1189,6 +1421,17 @@ static void HandleKeys(bool focus) {
     if (m && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) ShowMenu(!g_menu);
     if (Pressed(g_testKey, focus)) Test();
 }
+// Ctrl + 1..6 memulai emote; bergerak atau menembak membatalkannya
+static void EmoteKeys(bool focus) {
+    bool ctrl = focus && (GetAsyncKeyState(VK_CONTROL) & 0x8000);
+    for (int i = 0; i < EMOTES; i++)
+        if (Pressed('1' + i, focus) && ctrl) StartEmote(i);
+    if (g_emote < 0 || g_menu || !focus || GetTickCount() - g_emoteStart < 300) return;
+    static const int STOP[] = { 'W', 'A', 'S', 'D', VK_SPACE, VK_LBUTTON, VK_RBUTTON, 'F' };
+    for (int i = 0; i < 8; i++)
+        if (GetAsyncKeyState(STOP[i]) & 0x8000) g_emote = -1;
+}
+
 static void Mouse(float sw, float sh, bool focus) {
     HWND wnd = GetForegroundWindow();
     POINT p = { 0, 0 };
@@ -1350,9 +1593,9 @@ static void DrawMenu(float sw, float sh, bool focus) {
     Round(X, Y, W, H, u * 10, Col(0x121828, 0.98f), Col(0x0A0E1A, 0.98f));
     Label("KILLFX", X + u * 14, Y + u * 12, u * 2.6f, Col(0xFF8A40, 1));
     Label("STUDIO", X + u * 14, Y + u * 34, u * 1.1f, Col(0x8898B8, 1));
-    static const char* TABS[3] = { "KILL EFEK", "AURA SENJATA", "PENGATURAN" };
-    for (int i = 0; i < 3; i++)
-        if (Button(TABS[i], X + u * (130 + i * 115), Y + u * 14, u * 108, u * 24, g_tab == i)) g_tab = i;
+    static const char* TABS[4] = { "KILL EFEK", "AURA SENJATA", "PENGATURAN", "EMOTE" };
+    for (int i = 0; i < 4; i++)
+        if (Button(TABS[i], X + u * (104 + i * 96), Y + u * 14, u * 92, u * 24, g_tab == i)) g_tab = i;
     if (Button("X", X + W - u * 30, Y + u * 14, u * 20, u * 24, false)) { ShowMenu(false); return; }
 
     const float lx = X + u * 14, ly = Y + u * 56, lw = u * 290;
@@ -1363,6 +1606,12 @@ static void DrawMenu(float sw, float sh, bool focus) {
         for (int i = 0; i < 7; i++)
             if (Button(AURA_NAME[i], lx, ly + i * u * 30, lw, u * 26, g_opt[O_AURA] == i)) g_opt[O_AURA] = i;
         Label("AKTIF SAAT MEMEGANG SENJATA", lx, ly + u * 222, u, Col(0x7888A8, 1));
+    } else if (g_tab == 3) {
+        for (int i = 0; i < EMOTES; i++)
+            if (Button(EMOTE_NAME[i], lx, ly + i * u * 30, lw, u * 26, g_emote == i)) { ShowMenu(false); StartEmote(i); return; }
+        if (Button("BERHENTI", lx, ly + u * 184, lw, u * 24, false)) g_emote = -1;
+        Label("CEPAT - CTRL 1 SAMPAI 6", lx, ly + u * 218, u, Col(0x7888A8, 1));
+        Label("HANYA TERLIHAT DI LAYARMU", lx, ly + u * 232, u, Col(0x7888A8, 1));
     } else {
         static const int TOG[8] = { O_ON, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_SOUND, O_SOUND };
         static const char* TOGN[6] = { "PLUGIN AKTIF", "KILATAN LAYAR", "TEKS KILL", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN" };
@@ -1390,6 +1639,8 @@ static void DrawMenu(float sw, float sh, bool focus) {
     Slider("KECERAHAN", O_BRIGHT, rx, ly + u * 228, rw, false);
     if (Button("TES SEKARANG", rx, ly + u * 260, rw, u * 28, true)) { ShowMenu(false); Test(); return; }
     Label("CTRL M - BUKA TUTUP", X + u * 14, Y + H - u * 14, u * 0.9f, Col(0x687898, 1));
+    static const char* SRC[4] = { "POSISI - TEBAKAN", "POSISI - NAMA", "POSISI - BIDIKAN", "POSISI - PELURU" };
+    Label(SRC[g_source], X + u * 150, Y + H - u * 14, u * 0.9f, Col(0x687898, 1));
     Text(g_worldHook ? "MODE 3D DUNIA" : "MODE LAYAR", X + W - u * 60, Y + H - u * 14, u * 0.9f, Col(g_worldHook ? 0x60E090 : 0xFF6060, 1));
     // kursor
     Tri(g_mx, g_my, g_mx + u * 12, g_my + u * 9, g_mx + u * 3, g_my + u * 15, Col(0xFFFFFF, 1), Col(0xFF8A40, 1), Col(0xFF8A40, 1));
@@ -1465,6 +1716,7 @@ static void RenderWorld() {
 typedef void(__cdecl* Scene_t)();
 static Scene_t g_scene;
 static void __cdecl HookScene() {
+    ApplyPoses();
     g_scene();
     RenderWorld();
 }
@@ -1496,6 +1748,7 @@ static void Render(IDirect3DDevice9* dev) {
     if (focus && !g_menu) TrackTargets(sw, sh);
     CheckKills();
     HandleKeys(focus);
+    EmoteKeys(focus);
 
     bool any = false;
     for (int i = 0; i < 6; i++) {
