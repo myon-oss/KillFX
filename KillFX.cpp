@@ -212,6 +212,19 @@ static void Place(uintptr_t ped, const Vec3& p) {
         ((Method_t)0x532B00)((void*)ped);       // CEntity::UpdateRwFrame
     }
 }
+static void* g_cloneVt[64];
+static void** g_pedVt;
+static void __fastcall Idle(void*, void*) {}
+static void Freeze(uintptr_t ped) {
+    void** vt = *(void***)ped;
+    if (vt == g_cloneVt || !Readable(vt, sizeof(g_cloneVt))) return;
+    g_pedVt = vt;
+    memcpy(g_cloneVt, vt, sizeof(g_cloneVt));
+    g_cloneVt[10] = (void*)Idle;            // ProcessControl: tanpa AI, jalan, dan gravitasi
+    g_cloneVt[11] = (void*)Idle;            // ProcessCollision
+    g_cloneVt[12] = (void*)Idle;            // ProcessShift
+    *(void***)ped = g_cloneVt;
+}
 static uintptr_t MakeClone(int source, const Vec3& pos, BYTE& flag) {
     if (!g_opt[O_CLONE] || source < 0) return 0;
     uintptr_t src = Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + (uintptr_t)source * 0x7C4;
@@ -225,6 +238,7 @@ static uintptr_t MakeClone(int source, const Vec3& pos, BYTE& flag) {
     *(DWORD*)(ped + 0x1C) &= ~1u;               // tanpa tabrakan
     Place(ped, pos);
     ((World_t)0x563220)(mem);                   // CWorld::Add
+    Freeze(ped);
     int i = PoolIndex(ped);
     flag = i >= 0 ? PoolFlag(i) : 0x80;
     return ped;
@@ -235,6 +249,7 @@ static bool CloneAlive(const Effect& e) {
 }
 static void Release(Effect& e) {
     if (CloneAlive(e)) {
+        if (*(void***)e.clone == g_cloneVt) *(void***)e.clone = g_pedVt;
         ((World_t)0x563280)((void*)e.clone);    // CWorld::Remove
         ((Delete_t)(*(void***)e.clone)[0])((void*)e.clone, 1);
     }
@@ -245,7 +260,7 @@ static bool IsClone(uintptr_t ped) {
         if (g_fx[i].clone == ped) return true;
     return false;
 }
-static bool Lifts(int style) { return style == 3 || style == 4 || style == 8 || style == 9 || style == 11 || style == 13; }
+static bool Lifts(int style) { return style >= 0; }      // semua efek punya gerakan
 
 static void Spawn(const char* victim, const Vec3& pos, bool needName) {
     if (!g_opt[O_ON]) return;
@@ -627,8 +642,17 @@ static void Shift(size_t from, float x, float y, float z) {
 }
 // o = pusat model, ground = batas bawah (benda muncul dari tanah), ped = korban agar tidak tertutup
 static void DrawMesh(const Vec3& o, float ground, float alpha, uintptr_t ped) {
-    Vec3 pp, ps; float ppu = 0;
-    bool body = ped && EntityPos(ped, pp) && Project(pp, ps, ppu);
+    Vec3 pp; float ppu = 0;
+    bool body = false;
+    Vec3 head, foot;
+    uintptr_t mat = ped ? Read<uintptr_t>(ped + 0x14) : 0;
+    if (mat && Readable((void*)mat, 0x40) && EntityPos(ped, pp)) {
+        Vec3 up = *(Vec3*)(mat + 0x20);
+        float pa, pb;
+        body = Project(V(pp.x + up.x * 0.8f, pp.y + up.y * 0.8f, pp.z + up.z * 0.8f), head, pa)
+            && Project(V(pp.x - up.x * 0.85f, pp.y - up.y * 0.85f, pp.z - up.z * 0.85f), foot, pb);
+        ppu = (pa + pb) * 0.5f;
+    }
     g_tris.clear();
     for (size_t i = 0; i < g_mesh.size(); i++) {
         const MTri& t = g_mesh[i];
@@ -646,7 +670,12 @@ static void DrawMesh(const Vec3& o, float ground, float alpha, uintptr_t ped) {
         }
         if (k < 3 || below == 3) continue;
         // bagian di belakang badan korban tidak digambar, agar korban tampak di depannya
-        if (body && out.d > ps.z + 0.15f && fabsf(cx - ps.x) < ppu * 0.24f && cy > ps.y - ppu * 0.8f && cy < ps.y + ppu * 0.8f) continue;
+        if (body) {
+            float sx = foot.x - head.x, sy = foot.y - head.y, len = sx * sx + sy * sy;
+            float u = len > 1 ? Sat(((cx - head.x) * sx + (cy - head.y) * sy) / len) : 0;
+            float dx = cx - head.x - sx * u, dy = cy - head.y - sy * u;
+            if (out.d > head.z + (foot.z - head.z) * u + 0.1f && dx * dx + dy * dy < ppu * ppu * 0.1f) continue;
+        }
         g_tris.push_back(out);
     }
     std::sort(g_tris.begin(), g_tris.end(), Farther);
@@ -769,33 +798,127 @@ static void Models(const Effect& e, float t) {
 
 static uintptr_t PedAt(int i) { return Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + (uintptr_t)i * 0x7C4; }
 // Duplikat hanya ada di layar Anda; server dan pemain lain tidak terpengaruh
-static void Carry(Effect& e) {
-    int s = e.style;
-    if (!Lifts(s) || !CloneAlive(e)) return;
+// animasi bawaan ped.ifp
+static void Animate(uintptr_t ped, const char* name) {
+    uintptr_t clump = Read<uintptr_t>(ped + 0x18);
+    void* block = ((void*(__cdecl*)(const char*))0x4D3940)("ped");
+    if (!clump || !block) return;
+    void* anim = ((void*(__cdecl*)(const char*, void*))0x4D42F0)(name, block);
+    if (anim) ((void*(__cdecl*)(uintptr_t, void*, int, float))0x4D4410)(clump, anim, 2, 8.0f);
+}
+// putar badan: roll (miring), pitch (jungkir), yaw (putar)
+static Vec3 Turn(Vec3 v, float yaw, float pitch, float roll) {
+    Vec3 a = V(v.x * cosf(roll) + v.z * sinf(roll), v.y, v.z * cosf(roll) - v.x * sinf(roll));
+    Vec3 b = V(a.x, a.y * cosf(pitch) - a.z * sinf(pitch), a.z * cosf(pitch) + a.y * sinf(pitch));
+    return V(b.x * cosf(yaw) - b.y * sinf(yaw), b.y * cosf(yaw) + b.x * sinf(yaw), b.z);
+}
+static void Pose(uintptr_t ped, const Vec3& p, float yaw, float pitch, float roll) {
+    uintptr_t m = Read<uintptr_t>(ped + 0x14);
+    if (m && Readable((void*)m, 0x40)) {
+        *(Vec3*)m = Turn(V(1, 0, 0), yaw, pitch, roll);
+        *(Vec3*)(m + 0x10) = Turn(V(0, 1, 0), yaw, pitch, roll);
+        *(Vec3*)(m + 0x20) = Turn(V(0, 0, 1), yaw, pitch, roll);
+    }
+    Place(ped, p);
+}
 
+// Duplikat hanya ada di layar Anda; server dan pemain lain tidak terpengaruh
+static void Carry(Effect& e) {
+    if (!CloneAlive(e)) return;
     const float t = e.age * 100.0f / g_opt[O_TIME];
     const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.9f), hidden = V(o.x, o.y, o.z - 25);
-    Vec3 p = o;
+    const float flat = -1.5708f;
     FaceCamera(o);
-    if (s == 3) {
+    float yaw = atan2f(-g_right.y, -g_right.x), pitch = 0, roll = 0;    // menghadap kamera
+    float z = 0, side = 0;
+    const char* anim = "FALL_fall";
+    bool gone = false;
+    Vec3 p = o;
+
+    switch (e.style) {
+    case 0: {                               // kristal: terlontar lalu jatuh telentang
+        z = 7 * t - 4.9f * t * t;
+        if (z > -0.7f) { pitch = -t * 4; }
+        else { z = -0.75f; pitch = flat; anim = "KO_shot_front"; }
+        break; }
+    case 1:                                 // petir: kejang
+        anim = "handsup";
+        if (t < 1.2f) { side = sinf(t * 90) * 0.09f; z = 0.35f + sinf(t * 70) * 0.08f; roll = sinf(t * 55) * 0.25f; yaw += sinf(t * 40) * 0.4f; }
+        else { z = -0.75f; pitch = flat; anim = "KO_shot_front"; }
+        break;
+    case 2:                                 // api: meronta berputar lalu roboh
+        if (t < 1.6f) { yaw += sinf(t * 9) * 2.2f; side = sinf(t * 7) * 0.35f; roll = sinf(t * 13) * 0.2f; }
+        else { z = -0.75f; pitch = flat; anim = "KO_shot_front"; }
+        break;
+    case 3: {                               // lubang hitam: tersedot berputar
         float suck = Sat((t - 0.5f) / 1.8f);
-        p = suck < 1 ? Around(V(o.x, o.y, o.z + 1.4f), 1.6f * (1 - suck), t * 2 + suck * suck * 14, -1.4f * (1 - suck)) : hidden;
-    } else if (s == 4) {
-        p.z += t * 0.8f;
-    } else if (s == 8) {
+        p = Around(V(o.x, o.y, o.z + 1.4f), 1.6f * (1 - suck), t * 2 + suck * suck * 14, -1.4f * (1 - suck));
+        pitch = -suck * 9; roll = suck * suck * 11; yaw += suck * 8;
+        gone = suck >= 1;
+        break; }
+    case 4:                                 // malaikat: melayang tenang
+        anim = "FALL_glide"; z = t * 0.8f; roll = sinf(t * 2.5f) * 0.12f; pitch = -0.15f; yaw += sinf(t * 1.5f) * 0.4f;
+        break;
+    case 5:                                 // kembang api: meluncur ke langit
+        anim = "handsup"; z = 1.6f * t * t; yaw += t * 9; gone = t > 2.1f;
+        break;
+    case 6:                                 // pedang: terhempas telentang
+        if (t < 0.18f) anim = "handsup";
+        else { float k = Sat((t - 0.18f) * 4); pitch = flat * k; z = -0.75f * k; anim = "KO_shot_front"; }
+        break;
+    case 7:                                 // es: membeku, sedikit terangkat
+        anim = "handsup"; z = Sat(t * 1.5f) * 0.45f; side = t < 0.5f ? sinf(t * 60) * 0.04f : 0;
+        break;
+    case 8: {                               // iblis: tergantung lalu diseret ke lava
         float drag = Sat((t - 2.7f) / 0.9f);
-        p = At(V(o.x, o.y, g.z + 1.7f - drag * 2.3f), t < 2.5f ? sinf(t * 11) * 0.18f : 0, 0);
-        if (drag >= 1) p = hidden;
-    } else if (s == 9) {
+        z = 0.8f - drag * 2.5f;
+        if (t < 2.45f) { anim = "handsup"; side = sinf(t * 5) * 0.2f; roll = sinf(t * 5) * 0.22f; }
+        else { pitch = -0.3f - drag * 1.1f; side = sinf(t * 17) * 0.12f; roll = sinf(t * 14) * 0.35f; yaw += sinf(t * 11) * 0.6f; }
+        gone = drag >= 1;
+        break; }
+    case 9: {                               // UFO: terangkat berputar pelan
         float lift = Sat((t - 1.0f) / 1.9f);
-        p = lift < 1 ? V(o.x, o.y, o.z + lift * 4) : hidden;
-    } else if (s == 11) {
+        z = lift * 4; yaw += lift * 7; pitch = -0.5f * sinf(lift * 3.14159f); roll = sinf(t * 3) * 0.3f * lift;
+        if (t < 1.0f) anim = "handsup";
+        gone = lift >= 1;
+        break; }
+    case 10:                                // meteor: terpental jauh
+        if (t < 0.6f) anim = "handsup";
+        else {
+            float k = t - 0.6f;
+            side = k * 3.5f; z = 5 * k - 4.9f * k * k;
+            if (z > -0.7f) { roll = k * 9; pitch = -k * 6; }
+            else { z = -0.75f; side = 3.2f; pitch = flat; anim = "KO_shot_front"; }
+        }
+        break;
+    case 11:                                // tornado: diputar naik
         p = Around(V(g.x, g.y, g.z + 1 + t), 0.9f, t * 7, 0);
-    } else {
+        yaw += t * 12; roll = 1.1f; pitch = sinf(t * 5) * 0.8f;
+        break;
+    case 12:                                // palu: dihantam rata
+        if (t < 0.45f) anim = "cower";
+        else { pitch = flat; z = -0.8f; anim = "KO_shot_front"; }
+        break;
+    case 13: {                              // gurita: dililit lalu ditarik tenggelam
         float sink = Sat((t - 1.8f) * 1.3f);
-        p = sink < 1 ? V(o.x, o.y, g.z + 1.1f - sink * 2) : hidden;
+        anim = "drown"; z = 0.2f - sink * 2; side = sinf(t * 4) * 0.25f; roll = sinf(t * 6) * 0.35f; pitch = -0.25f - sink * 0.6f;
+        gone = sink >= 1;
+        break; }
+    case 14:                                // matrix: glitch lalu hilang
+        anim = "handsup"; z = t * 0.35f; side = sinf(floorf(t * 14) * 9.7f) * 0.25f; yaw += floorf(t * 8) * 1.3f;
+        gone = t > 2.0f || (t > 1.2f && sinf(t * 40) > 0);
+        break;
+    default:                                // kuburan: roboh lalu tenggelam ke makam
+        pitch = flat * Sat(t * 3); z = -0.75f * Sat(t * 3) - Sat((t - 1.0f) * 0.8f) * 1.2f; anim = "KO_shot_front";
+        gone = t > 2.3f;
+        break;
     }
-    Place(e.clone, p);
+    if (e.style != 3 && e.style != 11) p = At(o, side, z);
+    // samakan dengan skala model efek agar pas di tangan/tentakel
+    float sc = g_opt[O_SIZE] / 100.0f * (1 + e.level * 0.08f);
+    p = V(o.x + (p.x - o.x) * sc, o.y + (p.y - o.y) * sc, g.z + (p.z - g.z) * sc);
+    Animate(e.clone, anim);
+    Pose(e.clone, gone ? hidden : p, yaw, pitch, roll);
 }
 
 static void DrawWorld(const Effect& e, DWORD col) {
