@@ -31,12 +31,12 @@ static int g_testKey = VK_END, g_menuKey = VK_INSERT;
 static const int STYLES = 16;
 static std::vector<uint8_t> g_wav[SOUNDS][4];
 static const int SOUND_MAX = SOUNDS + 3;       // OFF, OTOMATIS, ACAK, daftar, FILE
-enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_N };
-static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1 };
-static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0 };
-static const int OPT_MAX[O_N] = { 1, STYLES, 6, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1 };
-static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1 };
-static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA" };
+enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_N };
+static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1 };
+static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0 };
+static const int OPT_MAX[O_N] = { 1, STYLES, 6, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1 };
+static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1 };
+static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN" };
 static const char* STYLE_NAME[STYLES + 1] = { "KRISTAL", "PETIR", "API NERAKA", "LUBANG HITAM", "SAYAP MALAIKAT", "KEMBANG API", "PEDANG LANGIT", "BADAI ES", "IBLIS LAVA", "UFO CULIK",
     "METEOR", "TORNADO", "PALU RAKSASA", "GURITA LAUT", "MATRIX", "KUBURAN", "ACAK" };
 static const char* SOUND_NAME[SOUND_MAX + 1] = { "OFF", "OTOMATIS", "ACAK", "KRISTAL", "PETIR", "API", "SEDOTAN VOID", "MALAIKAT",
@@ -126,7 +126,7 @@ static Vec3 VictimPos() {
 
 // ---------------------------------------------------------------- efek
 struct Effect { bool on, needName; float age; Vec3 pos; int level, style; char victim[25]; unsigned fired;
-                int ped; BYTE flag; bool wasDead; Vec3 last; };
+                int ped; uintptr_t clone; BYTE cloneFlag; };
 static Effect g_fx[6];
 static int g_next, g_streak;
 static DWORD g_lastKill;
@@ -186,19 +186,82 @@ static int PedByName(const char* name) {
     return -1;
 }
 
+// ---------------------------------------------------------------- duplikat karakter korban
+typedef void*(__cdecl* PedNew_t)(unsigned);
+typedef void(__thiscall* PedCtor_t)(void*, int, unsigned);
+typedef void(__cdecl* World_t)(void*);
+typedef void(__thiscall* Method_t)(void*);
+typedef void(__thiscall* Delete_t)(void*, int);
+
+static int PoolIndex(uintptr_t ped) {
+    uintptr_t pool = Read<uintptr_t>(0xB74490), objs = Read<uintptr_t>(pool);
+    if (!objs || ped < objs || (ped - objs) % 0x7C4) return -1;
+    int i = (int)((ped - objs) / 0x7C4);
+    return i < Read<int>(pool + 8) ? i : -1;
+}
+static BYTE PoolFlag(int i) { return Read<BYTE>(Read<uintptr_t>(Read<uintptr_t>(0xB74490) + 4) + i, 0x80); }
+
+static void Place(uintptr_t ped, const Vec3& p) {
+    uintptr_t m = Read<uintptr_t>(ped + 0x14);
+    uintptr_t a = m ? m + 0x30 : ped + 0x4;
+    if (!Readable((void*)a, sizeof(Vec3))) return;
+    *(Vec3*)a = p;
+    if (Readable((void*)(ped + 0x44), sizeof(Vec3))) *(Vec3*)(ped + 0x44) = V(0, 0, 0);   // tanpa gravitasi
+    if (m && Read<uintptr_t>(ped + 0x18)) {
+        ((Method_t)0x446F90)((void*)ped);       // CEntity::UpdateRwMatrix
+        ((Method_t)0x532B00)((void*)ped);       // CEntity::UpdateRwFrame
+    }
+}
+static uintptr_t MakeClone(int source, const Vec3& pos, BYTE& flag) {
+    if (!g_opt[O_CLONE] || source < 0) return 0;
+    uintptr_t src = Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + (uintptr_t)source * 0x7C4;
+    unsigned model = Read<WORD>(src + 0x22);
+    if (!model || model >= 20000 || Read<BYTE>(0x8E4CC0 + model * 20 + 0x10) != 1) return 0;   // skin belum dimuat
+    void* mem = ((PedNew_t)0x5E4720)(0x79C);
+    if (!mem) return 0;
+    ((PedCtor_t)0x5DDB70)(mem, 4, model);       // CCivilianPed
+    uintptr_t ped = (uintptr_t)mem;
+    *(BYTE*)(ped + 0x484) = 2;                  // milik skrip: tidak dihapus otomatis oleh game
+    *(DWORD*)(ped + 0x1C) &= ~1u;               // tanpa tabrakan
+    Place(ped, pos);
+    ((World_t)0x563220)(mem);                   // CWorld::Add
+    int i = PoolIndex(ped);
+    flag = i >= 0 ? PoolFlag(i) : 0x80;
+    return ped;
+}
+static bool CloneAlive(const Effect& e) {
+    int i = e.clone ? PoolIndex(e.clone) : -1;
+    return i >= 0 && PoolFlag(i) == e.cloneFlag;
+}
+static void Release(Effect& e) {
+    if (CloneAlive(e)) {
+        ((World_t)0x563280)((void*)e.clone);    // CWorld::Remove
+        ((Delete_t)(*(void***)e.clone)[0])((void*)e.clone, 1);
+    }
+    e.clone = 0;
+}
+static bool IsClone(uintptr_t ped) {
+    for (int i = 0; i < 6; i++)
+        if (g_fx[i].clone == ped) return true;
+    return false;
+}
+static bool Lifts(int style) { return style == 3 || style == 4 || style == 8 || style == 9 || style == 11 || style == 13; }
+
 static void Spawn(const char* victim, const Vec3& pos, bool needName) {
     if (!g_opt[O_ON]) return;
     DWORD now = GetTickCount();
     g_streak = (g_lastKill && now - g_lastKill < 8000) ? g_streak + 1 : 1;
     g_lastKill = now;
     Effect& e = g_fx[g_next++ % 6];
+    Release(e);
     e.on = true; e.fired = 0;
     { int named = PedByName(victim); e.ped = named >= 0 ? named : g_spawnPed; }
-    g_spawnPed = -1; e.wasDead = false; e.last = pos;
-    if (e.ped >= 0) e.flag = Read<uint8_t>(Read<uintptr_t>(Read<uintptr_t>(0xB74490) + 4) + e.ped); e.needName = needName; e.age = 0; e.pos = pos;
+    g_spawnPed = -1;
+     e.needName = needName; e.age = 0; e.pos = pos;
     e.level = g_streak > 4 ? 3 : g_streak - 1;
     e.style = g_opt[O_STYLE] >= STYLES ? (int)((now / 7) % STYLES) : g_opt[O_STYLE];
     snprintf(e.victim, sizeof(e.victim), "%s", victim);
+    if (Lifts(e.style)) e.clone = MakeClone(e.ped, pos, e.cloneFlag);
     PlayKillSound(e.style, e.level);
 }
 
@@ -220,7 +283,7 @@ static void TrackTargets(float sw, float sh) {
     for (int i = 0; i < size; i++) {
         uintptr_t ped = objs + (uintptr_t)i * 0x7C4;
         Vec3 p, s; float ppu;
-        if ((*(uint8_t*)(flags + i) & 0x80) || ped == me || !EntityPos(ped, p)) { g_life[i] = 0; g_touched[i] = 0; continue; }
+        if ((*(uint8_t*)(flags + i) & 0x80) || ped == me || IsClone(ped) || !EntityPos(ped, p)) { g_life[i] = 0; g_touched[i] = 0; continue; }
         int st = Read<int>(ped + 0x530);
         bool dead = st == 54 || st == 55 || Read<float>(ped + 0x540, 100.0f) <= 0.0f;
         bool justDied = dead && g_life[i] == 1;
@@ -332,9 +395,10 @@ static void CheckKills() {
                     snprintf(wait->victim, sizeof(wait->victim), "%s", victim); wait->needName = false;
                     int named = PedByName(victim);
                     if (named >= 0 && named != wait->ped) {
-                        wait->ped = named; wait->wasDead = false; wait->last = wait->pos;
-                        wait->flag = Read<uint8_t>(Read<uintptr_t>(Read<uintptr_t>(0xB74490) + 4) + named);
-                        Vec3 at; if (EntityPos(Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + named * 0x7C4, at)) wait->pos = wait->last = at;
+                        wait->ped = named;
+                        Vec3 at; if (EntityPos(Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + named * 0x7C4, at)) wait->pos = at;
+                        Release(*wait);
+                        if (Lifts(wait->style)) wait->clone = MakeClone(named, wait->pos, wait->cloneFlag);
                     }
                 }
                 else { Vec3 at = VictimPos(); Spawn(victim, at, false); }
@@ -562,9 +626,9 @@ static void Shift(size_t from, float x, float y, float z) {
         for (int k = 0; k < 3; k++) g_mesh[i].p[k] = g_mesh[i].p[k] + P(x, y, z);
 }
 // o = pusat model, ground = batas bawah (benda muncul dari tanah), ped = korban agar tidak tertutup
-static void DrawMesh(const Vec3& o, float ground, float alpha, int ped) {
+static void DrawMesh(const Vec3& o, float ground, float alpha, uintptr_t ped) {
     Vec3 pp, ps; float ppu = 0;
-    bool body = ped >= 0 && EntityPos(Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + ped * 0x7C4, pp) && Project(pp, ps, ppu);
+    bool body = ped && EntityPos(ped, pp) && Project(pp, ps, ppu);
     g_tris.clear();
     for (size_t i = 0; i < g_mesh.size(); i++) {
         const MTri& t = g_mesh[i];
@@ -700,29 +764,14 @@ static void Models(const Effect& e, float t) {
         break; }
     default: return;
     }
-    DrawMesh(o, ground, alpha, e.ped);
+    DrawMesh(o, ground, alpha, e.clone);
 }
 
 static uintptr_t PedAt(int i) { return Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + (uintptr_t)i * 0x7C4; }
-static void MovePed(uintptr_t ped, const Vec3& p) {
-    uintptr_t m = Read<uintptr_t>(ped + 0x14);
-    uintptr_t a = m ? m + 0x30 : ped + 0x4;
-    if (!Readable((void*)a, sizeof(Vec3))) return;
-    *(Vec3*)a = p;
-    if (Readable((void*)(ped + 0x44), sizeof(Vec3))) *(Vec3*)(ped + 0x44) = V(0, 0, 0);   // tanpa gravitasi
-}
-// Hanya tampilan di layar Anda; server dan pemain lain tidak terpengaruh
+// Duplikat hanya ada di layar Anda; server dan pemain lain tidak terpengaruh
 static void Carry(Effect& e) {
     int s = e.style;
-    if (e.ped < 0 || !(s == 3 || s == 4 || s == 8 || s == 9 || s == 11 || s == 13)) return;
-    uintptr_t ped = PedAt(e.ped), flags = Read<uintptr_t>(Read<uintptr_t>(0xB74490) + 4);
-    Vec3 now;
-    if (Read<uint8_t>(flags + e.ped) != e.flag || !EntityPos(ped, now)) { e.ped = -1; return; }
-    int st = Read<int>(ped + 0x530);
-    bool dead = st == 54 || st == 55 || Read<float>(ped + 0x540, 100.0f) <= 0.0f;
-    float dx = now.x - e.last.x, dy = now.y - e.last.y;
-    if ((e.wasDead && !dead) || dx * dx + dy * dy > 900) { e.ped = -1; return; }     // sudah respawn
-    e.wasDead = e.wasDead || dead;
+    if (!Lifts(s) || !CloneAlive(e)) return;
 
     const float t = e.age * 100.0f / g_opt[O_TIME];
     const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.9f), hidden = V(o.x, o.y, o.z - 25);
@@ -746,13 +795,7 @@ static void Carry(Effect& e) {
         float sink = Sat((t - 1.8f) * 1.3f);
         p = sink < 1 ? V(o.x, o.y, g.z + 1.1f - sink * 2) : hidden;
     }
-    MovePed(ped, p);
-    e.last = p;
-}
-// selesai: kalau targetnya ternyata masih hidup (mode tes), kembalikan ke tempat semula
-static void Release(Effect& e) {
-    if (e.ped >= 0 && !e.wasDead) MovePed(PedAt(e.ped), e.pos);
-    e.ped = -1;
+    Place(e.clone, p);
 }
 
 static void DrawWorld(const Effect& e, DWORD col) {
@@ -947,10 +990,11 @@ static void Test() {
     EntityPos(LocalPed(), me);
     float best = 30.0f * 30.0f;
     for (int i = 0; i < size && size <= 1000; i++) {
-        if ((Read<uint8_t>(flags + i) & 0x80) || PedAt(i) == LocalPed() || !EntityPos(PedAt(i), q)) continue;
+        if ((Read<uint8_t>(flags + i) & 0x80) || PedAt(i) == LocalPed() || IsClone(PedAt(i)) || !EntityPos(PedAt(i), q)) continue;
         float d = (q.x - me.x) * (q.x - me.x) + (q.y - me.y) * (q.y - me.y);
         if (d < best) { best = d; p = q; g_spawnPed = i; }
     }
+    if (g_spawnPed < 0) g_spawnPed = PoolIndex(LocalPed());   // tidak ada orang: pakai skin sendiri
     Spawn("PLAYER TEST", p, false);
 }
 static void HandleKeys(bool focus) {
