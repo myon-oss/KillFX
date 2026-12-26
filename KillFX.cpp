@@ -1278,7 +1278,8 @@ static void Text(const char* s, float cx, float y, float px, DWORD c) {
         else if (ch >= 'A' && ch <= 'Z') g = ch - 'A' + 10;
         else if (ch >= 'a' && ch <= 'z') g = ch - 'a' + 10;
         if (g < 0) {                        // simbol
-            if (ch == '-') Rect(x, y + 3 * px, 5 * px, px, c, c);
+            if (ch == ':') { Rect(x + 2 * px, y + px, px, px, c, c); Rect(x + 2 * px, y + 5 * px, px, px, c, c); }
+            else if (ch == '-') Rect(x, y + 3 * px, 5 * px, px, c, c);
             else if (ch == '.') Rect(x + 2 * px, y + 6 * px, px, px, c, c);
             else if (ch == '<') Tri(x + 4 * px, y, x + 4 * px, y + 7 * px, x, y + 3.5f * px, c, c, c);
             else if (ch == '>') Tri(x + px, y, x + px, y + 7 * px, x + 5 * px, y + 3.5f * px, c, c, c);
@@ -1598,7 +1599,7 @@ static void Preview(float x, float y, float w, float h) {
 static void DrawMenu(float sw, float sh, bool focus) {
     Mouse(sw, sh, focus);
     g_u = sh / 480.0f;
-    const float u = g_u, W = u * 520, H = u * 360;
+    const float u = g_u, W = u * 520, H = u * 378;
     const float X = u * 24 + W < sw ? u * 24 : 0, Y = (sh - H) / 2;
     Round(X - u * 2, Y - u * 2, W + u * 4, H + u * 4, u * 12, Col(0xFF7A30, 0.8f), Col(0xE0307A, 0.8f));
     Round(X, Y, W, H, u * 10, Col(0x121828, 0.98f), Col(0x0A0E1A, 0.98f));
@@ -1652,10 +1653,11 @@ static void DrawMenu(float sw, float sh, bool focus) {
     if (hue != g_opt[O_HUE]) g_opt[O_COLOR] = 1;
     Slider("KECERAHAN", O_BRIGHT, rx, ly + u * 228, rw, false);
     if (Button("TES SEKARANG", rx, ly + u * 260, rw, u * 28, true)) { ShowMenu(false); Test(); return; }
-    Label("CTRL M - BUKA TUTUP", X + u * 14, Y + H - u * 14, u * 0.9f, Col(0x687898, 1));
+    Label("CTRL M - BUKA TUTUP", X + u * 14, Y + H - u * 28, u * 0.9f, Col(0x687898, 1));
     static const char* SRC[4] = { "POSISI - TEBAKAN", "POSISI - NAMA", "POSISI - BIDIKAN", "POSISI - PELURU" };
-    Label(SRC[g_source], X + u * 150, Y + H - u * 14, u * 0.9f, Col(0x687898, 1));
-    Text(g_worldHook ? "MODE 3D DUNIA" : "MODE LAYAR", X + W - u * 60, Y + H - u * 14, u * 0.9f, Col(g_worldHook ? 0x60E090 : 0xFF6060, 1));
+    Label(SRC[g_source], X + u * 150, Y + H - u * 28, u * 0.9f, Col(0x687898, 1));
+    Text(g_worldHook ? "MODE 3D DUNIA" : "MODE LAYAR", X + W - u * 60, Y + H - u * 28, u * 0.9f, Col(g_worldHook ? 0x60E090 : 0xFF6060, 1));
+    Text("AUTHOR: VIELLA AKA DHAMAR FROM YK", X + W / 2, Y + H - u * 13, u * 1.1f, Col(0xFF8A40, 1));
     // kursor
     Tri(g_mx, g_my, g_mx + u * 12, g_my + u * 9, g_mx + u * 3, g_my + u * 15, Col(0xFFFFFF, 1), Col(0xFF8A40, 1), Col(0xFF8A40, 1));
 }
