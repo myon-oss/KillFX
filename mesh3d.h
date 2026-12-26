@@ -7,6 +7,7 @@
 struct P3 { float x, y, z; };
 struct MTri { P3 p[3]; unsigned c[3]; };
 typedef std::vector<MTri> Mesh;
+static float g_detail = 0.7f;              // 1 = paling halus, makin kecil makin ringan
 
 static P3 P(float x, float y, float z) { P3 v = { x, y, z }; return v; }
 static P3 operator+(P3 a, P3 b) { return P(a.x + b.x, a.y + b.y, a.z + b.z); }
@@ -28,7 +29,7 @@ static unsigned Shade(P3 n, unsigned rgb, float gloss, bool glow, float alpha) {
     if (Dot(n, view) < 0) n = n * -1.0f;
     float d = Dot(n, light); if (d < 0) d = 0;
     float s = Dot(n, Norm(light + view)); if (s < 0) s = 0;
-    s = powf(s, 24.0f) * gloss;
+    s *= s; s *= s; s *= s; float s8 = s; s = s8 * s8 * s8 * gloss;     // pangkat 24 tanpa powf
     float rim = 1 - fabsf(Dot(n, view)); rim = rim * rim * 0.35f;
     float k = glow ? 1.0f : 0.28f + 0.85f * d;
     float c[3] = { (float)((rgb >> 16) & 255), (float)((rgb >> 8) & 255), (float)(rgb & 255) };
@@ -43,8 +44,12 @@ static unsigned Shade(P3 n, unsigned rgb, float gloss, bool glow, float alpha) {
 // permukaan parametrik: pos(u,v) dan col(u,v), u,v dalam 0..1
 template <class F, class C>
 static void Surf(Mesh& m, int nu, int nv, F pos, C col, float gloss = 0.25f, bool glow = false, float alpha = 1) {
-    std::vector<P3> p((nu + 1) * (nv + 1));
-    std::vector<unsigned> c(p.size());
+    if (nu > 8) { nu = (int)(nu * g_detail); if (nu < 8) nu = 8; }
+    if (nv > 6) { nv = (int)(nv * g_detail); if (nv < 5) nv = 5; }
+    static std::vector<P3> p;               // dipakai ulang agar tidak alokasi terus
+    static std::vector<unsigned> c;
+    p.resize((nu + 1) * (nv + 1));
+    c.resize(p.size());
     for (int j = 0; j <= nv; j++)
         for (int i = 0; i <= nu; i++) p[j * (nu + 1) + i] = pos((float)i / nu, (float)j / nv);
     for (int j = 0; j <= nv; j++)
@@ -255,18 +260,91 @@ static void Crystal(Mesh& m, P3 base, P3 top, float r, unsigned rgb) {
     }
 }
 
+static float VNoise(float x, float y) {     // noise halus (tidak kotak-kotak)
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    float fx = x - ix, fy = y - iy;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = Hash(ix, iy) + (Hash(ix + 1, iy) - Hash(ix, iy)) * fx;
+    float b = Hash(ix, iy + 1) + (Hash(ix + 1, iy + 1) - Hash(ix, iy + 1)) * fx;
+    return a + (b - a) * fy;
+}
+static unsigned Ramp(unsigned a, unsigned b, float t) {
+    if (t < 0) t = 0; if (t > 1) t = 1;
+    unsigned o = 0;
+    for (int s = 0; s <= 16; s += 8) o |= (unsigned)(((a >> s) & 255) + ((float)((b >> s) & 255) - ((a >> s) & 255)) * t) << s;
+    return o;
+}
+// piringan cairan dengan warna per titik
+template <class F>
+static void Disk(Mesh& m, float r, int na, int nr, F vert) {
+    na = (int)(na * (0.4f + 0.6f * g_detail)); nr = (int)(nr * (0.4f + 0.6f * g_detail));
+    static std::vector<P3> p; static std::vector<unsigned> c;
+    p.resize((na + 1) * (nr + 1)); c.resize(p.size());
+    for (int j = 0; j <= nr; j++)
+        for (int i = 0; i <= na; i++) {
+            float a = i * 6.2831853f / na, d = (float)j / nr;
+            p[j * (na + 1) + i] = vert(a, d, r, c[j * (na + 1) + i]);
+        }
+    for (int j = 0; j < nr; j++)
+        for (int i = 0; i < na; i++) {
+            int a = j * (na + 1) + i, b = a + 1, d = a + na + 1, e = d + 1;
+            MTri t1 = { { p[a], p[b], p[d] }, { c[a], c[b], c[d] } }, t2 = { { p[b], p[e], p[d] }, { c[b], c[e], c[d] } };
+            m.push_back(t1); m.push_back(t2);
+        }
+}
+// air berpusar: buih spiral, kilau matahari, tepi memudar
+static void Water(Mesh& m, float r, float t) {
+    Disk(m, r, 48, 14, [t](float a, float d, float r, unsigned& col) {
+        float swirl = a * 3 + d * 9 - t * 5;
+        float wave = sinf(swirl) * 0.055f * d + sinf(d * 17 - t * 8) * 0.025f;
+        unsigned rgb = Ramp(0x021428, 0x1C9CC8, d * 0.9f + sinf(swirl) * 0.25f);
+        float foam = sinf(swirl + sinf(a * 5 + t * 2) * 0.6f); foam = foam > 0.55f ? (foam - 0.55f) * 2.2f : 0;
+        rgb = Ramp(rgb, 0xD8F8FF, foam * d + (d > 0.88f ? (d - 0.88f) * 7 : 0));
+        float spark = VNoise(cosf(a) * d * 9 + t * 1.7f, sinf(a) * d * 9 - t);
+        if (spark > 0.78f) rgb = Ramp(rgb, 0xFFFFFF, (spark - 0.78f) * 4.5f);
+        float alpha = d > 0.9f ? (1 - d) * 9 : 0.94f;
+        col = ((unsigned)(alpha * 255) << 24) | rgb;
+        return P(cosf(a) * d * r, sinf(a) * d * r, 0.09f + wave - (1 - d) * (1 - d) * 0.05f);
+    });
+}
 static void LavaPool(Mesh& m, float r, float t) {
-    Surf(m, 36, 9, [&](float u, float v) {
-        float a = u * 6.2831853f, d = v * r;
-        return P(cosf(a) * d, sinf(a) * d, 0.04f + 0.07f * sinf(d * 5 - t * 4 + a * 3) * (1 - v));
-    }, [&](float u, float v) -> unsigned {
-        float n = sinf(u * 37.7f + t * 2) * sinf(v * 23 - t * 3) + Hash((int)(u * 36) % 36, (int)(v * 9 + t * 3));
-        return n > 1.0f ? 0xFFF080 : (n > 0.55f ? 0xFF9010 : (n > 0.1f ? 0xE04000 : 0x801800));
-    }, 0, true);
-    for (int i = 0; i < 16; i++) {
-        float a = i * 6.2831853f / 16;
-        Ball(m, P(cosf(a) * r, sinf(a) * r, 0.05f), 0.3f, 0.3f, 0.18f + Hash(i, 3) * 0.25f, 0x3A2620, 0.1f, false, 0.7f, 8);
+    Disk(m, r, 44, 12, [t](float a, float d, float r, unsigned& col) {
+        float x = cosf(a) * d * 4, y = sinf(a) * d * 4;
+        float n = VNoise(x + t * 0.5f, y - t * 0.35f) * 0.65f + VNoise(x * 2.3f - t * 0.8f, y * 2.3f) * 0.35f;
+        unsigned rgb = n < 0.45f ? Ramp(0x3A0600, 0xC02800, (n - 0.2f) * 4) : n < 0.62f ? Ramp(0xC02800, 0xFF8A00, (n - 0.45f) * 6)
+                                                                                 : Ramp(0xFF8A00, 0xFFF4A0, (n - 0.62f) * 5);
+        col = 0xFF000000u | rgb;
+        return P(cosf(a) * d * r, sinf(a) * d * r, 0.07f + (n - 0.5f) * 0.14f);
+    });
+    for (int i = 0; i < 14; i++) {
+        float a = i * 6.2831853f / 14;
+        Ball(m, P(cosf(a) * r, sinf(a) * r, 0.05f), 0.32f, 0.32f, 0.18f + Hash(i, 3) * 0.25f, 0x3A2620, 0.1f, false, 0.7f, 8);
     }
+}
+// rantai: mata rantai berbentuk cincin, selang-seling tegak dan datar
+static void Chain(Mesh& m, P3 a, P3 b, float sag, unsigned rgb) {
+    P3 d = b - a;
+    int n = (int)(sqrtf(Dot(d, d)) / 0.19f);
+    if (n < 2) return;
+    if (n > 18) n = 18;
+    float len = sqrtf(Dot(d, d)) / n;
+    for (int i = 0; i < n; i++) {
+        float u = (i + 0.5f) / n;
+        P3 c = a + d * u + P(0, 0, -sag * sinf(3.14159265f * u));
+        P3 dir = Norm(d + P(0, 0, -sag * 3.14159265f * cosf(3.14159265f * u)));
+        P3 s = Norm(Cross(dir, fabsf(dir.z) < 0.9f ? P(0, 0, 1) : P(1, 0, 0))), w = Cross(dir, s);
+        if (i & 1) s = w;
+        P3 up = Norm(Cross(dir, s));
+        Surf(m, 8, 4, [&](float uu, float vv) {
+            float t1 = uu * 6.2831853f, t2 = vv * 6.2831853f;
+            P3 ring = dir * (cosf(t1) * len * 0.66f) + s * (sinf(t1) * len * 0.42f);
+            P3 out = Norm(dir * cosf(t1) + s * sinf(t1));
+            return c + ring + (out * cosf(t2) + up * sinf(t2)) * 0.028f;
+        }, Solid{ rgb }, 0.9f);
+    }
+}
+static void Spike(Mesh& m, P3 base, P3 tip, float r, unsigned rgb, float gloss = 0.5f) {
+    Tube(m, base, Mix(base, tip, 0.5f), tip, r, 0.005f, rgb, gloss, 4, 6);
 }
 
 static void Tombstone(Mesh& m, float up) {
