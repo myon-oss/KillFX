@@ -459,7 +459,8 @@ static void CheckKills() {
 struct Vtx { float x, y, z, rhw; DWORD c; float u, v; };
 static IDirect3DDevice9* g_dev;
 static float g_sh = 720;
-enum { TX_WHITE, TX_GLOW, TX_SMOKE, TX_STAR, TX_N };
+enum { TX_WHITE, TX_GLOW, TX_SMOKE, TX_STAR, TX_ROCK, TX_SKIN, TX_METAL, TX_FEATHER, TX_N };
+static float g_rhw = 1;
 static IDirect3DTexture9* g_tex[TX_N];
 static std::vector<Vtx> g_batch;
 
@@ -487,6 +488,18 @@ static bool MakeTextures(IDirect3DDevice9* dev) {
     static IDirect3DDevice9* owner;
     if (owner == dev) return true;
     for (int k = 0; k < TX_N; k++) {
+        if (k >= TX_ROCK) {                 // tekstur material 128x128
+            if (FAILED(dev->CreateTexture(128, 128, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_tex[k], NULL))) return false;
+            D3DLOCKED_RECT r;
+            if (FAILED(g_tex[k]->LockRect(0, &r, NULL, 0))) return false;
+            for (int y = 0; y < 128; y++)
+                for (int x = 0; x < 128; x++) {
+                    DWORD v = Detail(k - TX_ROCK + MAT_ROCK, x / 128.0f, y / 128.0f);
+                    ((DWORD*)((BYTE*)r.pBits + y * r.Pitch))[x] = 0xFF000000u | (v << 16) | (v << 8) | v;
+                }
+            g_tex[k]->UnlockRect(0);
+            continue;
+        }
         if (FAILED(dev->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_tex[k], NULL))) return false;
         D3DLOCKED_RECT lr;
         if (FAILED(g_tex[k]->LockRect(0, &lr, NULL, 0))) return false;
@@ -522,7 +535,7 @@ static void Put(float x, float y, DWORD c, float u, float v) {
         float a = (c >> 24) * g_bright;
         c = (c & 0xFFFFFF) | ((DWORD)(a > 255 ? 255 : a) << 24);
     }
-    Vtx p = { x, y, g_z, 1, c, u, v };
+    Vtx p = { x, y, g_z, g_rhw, c, u, v };
     g_batch.push_back(p);
 }
 
@@ -675,7 +688,7 @@ static void Disc(const Vec3& c, float r, DWORD in, DWORD out) {
 }
 
 // ---------------------------------------------------------------- perender model 3D
-struct STri { float x[3], y[3], z[3], d; DWORD c[3]; };
+struct STri { float x[3], y[3], z[3], w[3], u[3], v[3], d; DWORD c[3]; int mat; };
 static std::vector<STri> g_tris;
 static Mesh g_mesh;
 static bool Farther(const STri& a, const STri& b) { return a.d > b.d; }
@@ -684,6 +697,12 @@ static void Shift(size_t from, float x, float y, float z) {
         for (int k = 0; k < 3; k++) g_mesh[i].p[k] = g_mesh[i].p[k] + P(x, y, z);
 }
 // o = pusat model, ground = batas bawah (benda muncul dari tanah), ped = korban agar tidak tertutup
+static void MatState(bool on) {
+    g_dev->SetTextureStageState(0, D3DTSS_COLOROP, on ? D3DTOP_MODULATE2X : D3DTOP_MODULATE);
+    g_dev->SetTextureStageState(0, D3DTSS_ALPHAOP, on ? D3DTOP_SELECTARG2 : D3DTOP_MODULATE);
+    g_dev->SetSamplerState(0, D3DSAMP_ADDRESSU, on ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP);
+    g_dev->SetSamplerState(0, D3DSAMP_ADDRESSV, on ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP);
+}
 static void DrawMesh(const Vec3& o, float ground, float alpha) {
 
     g_tris.clear();
@@ -698,7 +717,7 @@ static void DrawMesh(const Vec3& o, float ground, float alpha) {
             float u;
             if (w.z < ground) below++;
             if (!ProjectFx(w, s, u)) break;
-            out.x[k] = s.x; out.y[k] = s.y; out.z[k] = ZOf(s.z); out.d += s.z / 3; cx += s.x / 3; cy += s.y / 3;
+            out.x[k] = s.x; out.y[k] = s.y; out.z[k] = ZOf(s.z); out.w[k] = 1 / s.z; out.u[k] = t.u[k]; out.v[k] = t.v[k]; out.mat = t.mat; out.d += s.z / 3; cx += s.x / 3; cy += s.y / 3;
             out.c[k] = Col(t.c[k] & 0xFFFFFF, (t.c[k] >> 24) / 255.0f * alpha);
         }
         if (k < 3 || below == 3) continue;
@@ -707,11 +726,20 @@ static void DrawMesh(const Vec3& o, float ground, float alpha) {
     std::sort(g_tris.begin(), g_tris.end(), Farther);
     Blend(false);
     g_dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    int mat = -1;
     for (size_t i = 0; i < g_tris.size(); i++) {
         const STri& t = g_tris[i];
-        Use(TX_WHITE);
-        for (int k = 0; k < 3; k++) { g_z = t.z[k]; Put(t.x[k], t.y[k], t.c[k], 0.5f, 0.5f); }
+        if (t.mat != mat) {                 // ganti tekstur material
+            Flush();
+            mat = t.mat;
+            MatState(mat != MAT_NONE);
+        }
+        Use(mat ? TX_ROCK + mat - MAT_ROCK : TX_WHITE);
+        for (int k = 0; k < 3; k++) { g_z = t.z[k]; g_rhw = t.w[k]; Put(t.x[k], t.y[k], t.c[k], t.u[k], t.v[k]); }
     }
+    Flush();
+    MatState(false);
+    g_rhw = 1;
     Flush();
     g_dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
     Blend(true);
@@ -1359,6 +1387,7 @@ static void Text(const char* s, float cx, float y, float px, DWORD c) {
 static const char* TITLES[4] = { "ELIMINATED", "DOUBLE KILL", "TRIPLE KILL", "RAMPAGE" };
 static bool g_menu;
 static bool g_worldHook;
+static bool g_lateHook;
 static int g_sel;
 
 static DWORD Hue(float h) {
@@ -1440,6 +1469,15 @@ static void AuraShape(int kind, float t, DWORD col, void (*dot)(float, float, fl
         dot(x, y, z, size, Col(c, al), tex);
     }
 }
+// kamera sangat dekat kepala = scope sniper / orang pertama: efek badan sendiri disembunyikan
+static bool FirstPerson() {
+    uintptr_t cam = Read<uintptr_t>(0xB6F028 + 0x14);
+    Vec3 p;
+    if (!Readable((void*)cam, 0x40) || !EntityPos(LocalPed(), p)) return false;
+    Vec3 c = *(Vec3*)(cam + 0x30);
+    float dx = c.x - p.x, dy = c.y - p.y, dz = c.z - p.z - 0.6f;
+    return dx * dx + dy * dy + dz * dz < 1.3f * 1.3f;
+}
 static Vec3 g_gunA, g_gunDir, g_gunSide;
 static void WorldDot(float x, float y, float z, float size, DWORD c, int tex) {
     Sprite(V(g_gunA.x + g_gunDir.x * x * 0.42f + g_gunSide.x * y, g_gunA.y + g_gunDir.y * x * 0.42f + g_gunSide.y * y,
@@ -1452,7 +1490,7 @@ static bool AuraReady() {
     return slot >= 0 && slot < 13 && Read<int>(me + 0x5A0 + slot * 0x1C) > 0;    // memegang senjata
 }
 static void DrawAura() {
-    if (!AuraReady()) return;
+    if (!AuraReady() || FirstPerson()) return;
     uintptr_t me = LocalPed();
     Vec3 wrist, elbow, root;
     ((void(__thiscall*)(void*, Vec3&, unsigned, bool))0x5E4280)((void*)me, wrist, 24, false);
@@ -1473,7 +1511,7 @@ static void DrawAura() {
 static const char* BODY_NAME[7] = { "MATI", "SAYAP CAHAYA", "BADAI API", "PETIR HIDUP", "SEGEL SIHIR", "ORBIT KRISTAL", "RAJA CAHAYA" };
 static bool BodyActive() { return g_opt[O_ON] && g_opt[O_BODY] && LocalPed(); }
 static void DrawBody() {
-    if (!BodyActive()) return;
+    if (!BodyActive() || FirstPerson()) return;
     uintptr_t me = LocalPed(), mat = Read<uintptr_t>(me + 0x14);
     Vec3 p;
     if (!mat || !Readable((void*)mat, 0x40) || !EntityPos(me, p)) return;
@@ -1872,10 +1910,9 @@ static bool SkinActive() {
 static void DrawHolograms() {
     if (!SkinActive()) return;
     uintptr_t me = LocalPed();
-    if (me && (g_opt[O_SKIN] || g_opt[O_GUN])) {
+    if (me && !FirstPerson() && (g_opt[O_SKIN] || g_opt[O_GUN])) {
         g_holo = true;
         if (g_opt[O_SKIN]) { SetHolo(g_opt[O_SKIN]); RenderModel(Read<uintptr_t>(me + 0x18)); }
-        if (g_opt[O_GUN]) { SetHolo(g_opt[O_SKIN] ? g_opt[O_SKIN] : 1); RenderModel(Read<uintptr_t>(me + 0x4F0)); }
         g_holo = false;
     }
     for (int i = 0; i < 6 && g_opt[O_VICTIM]; i++) {
@@ -1886,6 +1923,28 @@ static void DrawHolograms() {
         g_holo = true;
         RenderModel(Read<uintptr_t>(e.clone + 0x18));
         g_holo = false;
+    }
+}
+
+// matriks tulang tangan kanan disalin ke frame senjata (cara yang sama dipakai game), jadi menempel pas
+static void DrawGunHolo() {
+    uintptr_t me = LocalPed();
+    if (!g_opt[O_ON] || !g_opt[O_GUN] || !g_dip || !me || FirstPerson()) return;
+    uintptr_t gun = Read<uintptr_t>(me + 0x4F0), clump = Read<uintptr_t>(me + 0x18);
+    if (!gun || !clump || Read<BYTE>(gun) != 2) return;
+    uintptr_t hier = ((uintptr_t(__cdecl*)(uintptr_t))0x734A40)(clump), frame = Read<uintptr_t>(gun + 4);
+    int n = Read<int>(hier + 4);
+    uintptr_t mats = Read<uintptr_t>(hier + 8), info = Read<uintptr_t>(hier + 0x10);
+    for (int i = 0; i < n && n < 100 && mats && info; i++) {
+        if (Read<int>(info + i * 16) != 24) continue;               // tangan kanan
+        if (!Readable((void*)(mats + i * 0x40), 0x40) || !Readable((void*)(frame + 0x10), 0x40)) return;
+        memcpy((void*)(frame + 0x10), (void*)(mats + i * 0x40), 0x40);
+        ((void(__cdecl*)(uintptr_t))0x7F0910)(frame);               // RwFrameUpdateObjects
+        SetHolo(g_opt[O_SKIN] ? g_opt[O_SKIN] : 1);
+        g_holo = true;
+        RenderModel(gun);
+        g_holo = false;
+        return;
     }
 }
 
@@ -1932,7 +1991,7 @@ static bool SaveState(IDirect3DDevice9* dev) {
 }
 
 static void DrawEffects() {
-    g_detail = g_opt[O_QUAL] == 0 ? 0.45f : g_opt[O_QUAL] == 1 ? 0.65f : 1.0f;
+    g_detail = g_opt[O_QUAL] == 0 ? 0.6f : g_opt[O_QUAL] == 1 ? 1.0f : 1.5f;
     Blend(true);
     for (int i = 0; i < 6; i++) if (g_fx[i].on) DrawWorld(g_fx[i], FxColor(g_fx[i]));
     Blend(true);
@@ -1960,6 +2019,7 @@ static void RenderWorld() {
     DrawEffects();
     g_state->Apply();
     DrawHolograms();                        // setelah state game dipulihkan
+    if (!g_lateHook) DrawGunHolo();
 }
 
 typedef void(__cdecl* Scene_t)();
@@ -1969,6 +2029,23 @@ static void __cdecl HookScene() {
     RenderWorld();
 }
 // pasang di panggilan RenderScene dalam Idle (GTA SA 1.0 US); hook mod lain tetap diteruskan
+static Scene_t g_effects;
+static void __cdecl HookEffects() {          // setelah senjata dan partikel digambar
+    g_effects();
+    if (!Read<BYTE>(0xBA67A4)) DrawGunHolo();
+}
+static void HookLate() {
+    for (uintptr_t a = 0x53E900; a < 0x53EC00; a++) {          // cari panggilan RenderEffects (0x53E170)
+        if (Read<BYTE>(a) != 0xE8 || a + 5 + Read<int>(a + 1) != 0x53E170) continue;
+        DWORD old;
+        if (!VirtualProtect((void*)a, 5, PAGE_EXECUTE_READWRITE, &old)) return;
+        g_effects = (Scene_t)0x53E170;
+        *(int*)(a + 1) = (int)((uintptr_t)&HookEffects - (a + 5));
+        VirtualProtect((void*)a, 5, old, &old);
+        g_lateHook = true;
+        return;
+    }
+}
 static void HookWorld() {
     BYTE* call = (BYTE*)0x53EABF;
     DWORD old;
@@ -2067,6 +2144,7 @@ static DWORD WINAPI Init(LPVOID) {
     Sleep(1000);
     LoadConfig();
     HookWorld();
+    HookLate();
     void** slot = *(void***)Read<uintptr_t>(0xC97C28) + 17;            // Present
     g_present = (Present_t)*slot;
     void** dip = slot + (82 - 17);          // DrawIndexedPrimitive = indeks 82

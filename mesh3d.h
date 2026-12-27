@@ -5,7 +5,10 @@
 #include <algorithm>
 
 struct P3 { float x, y, z; };
-struct MTri { P3 p[3]; unsigned c[3]; };
+struct MTri { P3 p[3]; unsigned c[3]; float u[3], v[3]; int mat; };
+enum { MAT_NONE, MAT_ROCK, MAT_SKIN, MAT_METAL, MAT_FEATHER, MAT_N };
+static int g_mat = MAT_NONE;
+struct Mat { int prev; Mat(int m) : prev(g_mat) { g_mat = m; } ~Mat() { g_mat = prev; } };
 typedef std::vector<MTri> Mesh;
 static float g_detail = 0.7f;              // 1 = paling halus, makin kecil makin ringan
 
@@ -21,6 +24,35 @@ static float Hash(int a, int b) {
     unsigned n = a * 374761393u + b * 668265263u;
     n = (n ^ (n >> 13)) * 1274126177u;
     return (n & 1023) / 1023.0f;
+}
+
+static float Tile(float x, float y, int period) {      // noise halus yang bisa diulang tanpa sambungan
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    float fx = x - ix, fy = y - iy;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    int x0 = ((ix % period) + period) % period, y0 = ((iy % period) + period) % period, x1 = (x0 + 1) % period, y1 = (y0 + 1) % period;
+    float a = Hash(x0, y0) + (Hash(x1, y0) - Hash(x0, y0)) * fx, b = Hash(x0, y1) + (Hash(x1, y1) - Hash(x0, y1)) * fx;
+    return a + (b - a) * fy;
+}
+static float Fbm(float u, float v) {
+    float sum = 0, amp = 0.5f;
+    for (int p = 4; p <= 64; p *= 2) { sum += Tile(u * p, v * p, p) * amp; amp *= 0.55f; }
+    return sum;
+}
+// tinggi permukaan tiap material (u,v 0..1)
+static float Height(int mat, float u, float v) {
+    if (mat == MAT_ROCK) { float n = Fbm(u, v), crack = fabsf(Fbm(v + 0.3f, u) - 0.55f); return n - (crack < 0.035f ? 0.25f : 0); }
+    if (mat == MAT_SKIN) { float c = fabsf(Tile(u * 24, v * 24, 24) - 0.5f); return c * 0.5f + Fbm(u, v) * 0.5f; }
+    if (mat == MAT_METAL) return Tile(u * 4, v * 64, 64) * 0.18f + Fbm(u, v) * 0.22f;
+    float rib = fabsf(u - 0.5f), barb = sinf((v * 22 + rib * 14) * 6.2831853f);    // bulu
+    return barb * 0.1f + (rib < 0.04f ? 0.4f : 0);
+}
+// abu-abu 128 = netral (dipakai dengan MODULATE2X); relief sudah diberi cahaya
+static unsigned char Detail(int mat, float u, float v) {
+    const float d = 1.0f / 128;
+    float h = Height(mat, u, v), lit = (h - Height(mat, u + d, v + d)) * (mat == MAT_METAL ? 1.6f : 2.4f);
+    float k = 128 + lit * 190 + (h - 0.45f) * (mat == MAT_ROCK ? 90 : 45);
+    return (unsigned char)(k < 30 ? 30 : k > 225 ? 225 : k);
 }
 
 // warna bercahaya dari lampu utama + pantulan + tepi; glow = tidak terpengaruh bayangan
@@ -64,6 +96,12 @@ static void Surf(Mesh& m, int nu, int nv, F pos, C col, float gloss = 0.25f, boo
             int a = j * (nu + 1) + i, b = a + 1, d = a + nu + 1, e = d + 1;
             MTri t1 = { { p[a], p[b], p[d] }, { c[a], c[b], c[d] } };
             MTri t2 = { { p[b], p[e], p[d] }, { c[b], c[e], c[d] } };
+            if (!glow && g_mat) {
+                const float u0 = 3.0f * i / nu, u1 = 3.0f * (i + 1) / nu, v0 = 3.0f * j / nv, v1 = 3.0f * (j + 1) / nv;
+                t1.u[0] = u0; t1.u[1] = u1; t1.u[2] = u0; t1.v[0] = v0; t1.v[1] = v0; t1.v[2] = v1;
+                t2.u[0] = u1; t2.u[1] = u1; t2.u[2] = u0; t2.v[0] = v0; t2.v[1] = v1; t2.v[2] = v1;
+                t1.mat = t2.mat = g_mat;
+            }
             m.push_back(t1); m.push_back(t2);
         }
 }
@@ -98,6 +136,7 @@ static void Tube(Mesh& m, P3 a, P3 b, P3 c, float r0, float r1, unsigned rgb, fl
 
 // ------------------------------------------------------------------ model
 static void Octopus(Mesh& m, float t, float rise) {
+    Mat material(MAT_SKIN);
     const unsigned skin = 0x9A2F6E;
     Ball(m, P(0, 1.6f, -0.9f + rise * 1.7f), 0.85f, 0.8f, 1.05f, skin, 0.6f, false, 0.06f, 18);
     for (int s = -1; s <= 1; s += 2) {
@@ -120,6 +159,7 @@ static void Octopus(Mesh& m, float t, float rise) {
 }
 
 static void Meteor(Mesh& m, P3 c, float r, float spin) {
+    Mat material(MAT_ROCK);
     const int n = 26;
     Surf(m, n, 20, [&](float u, float v) {
         int i = (int)(u * n + 0.5f) % n, j = (int)(v * 20 + 0.5f);
@@ -136,6 +176,7 @@ static void Meteor(Mesh& m, P3 c, float r, float spin) {
 }
 
 static void Feather(Mesh& m, P3 root, P3 mid, P3 tip, float w, unsigned rgb) {
+    Mat material(MAT_FEATHER);
     Surf(m, 4, 9, [&](float u, float v) {
         P3 q = Bez(root, mid, tip, v), d = Norm(Bez(root, mid, tip, v < 0.95f ? v + 0.05f : 1) - Bez(root, mid, tip, v < 0.05f ? 0 : v - 0.05f));
         P3 side = Norm(Cross(d, P(0, 1, 0)));
@@ -144,6 +185,7 @@ static void Feather(Mesh& m, P3 root, P3 mid, P3 tip, float w, unsigned rgb) {
     }, Skin{ rgb, 0.1f }, 0.35f);
 }
 static void AngelWings(Mesh& m, P3 c, float open, float flap) {
+    Mat material(MAT_FEATHER);
     for (int s = -1; s <= 1; s += 2) {
         P3 sh = c + P(s * 0.18f, 0.3f, 0.25f), elbow = c + P(s * 0.95f * open, 0.45f, 1.05f + flap * 0.3f);
         P3 end = c + P(s * 2.1f * open, 0.4f + flap * 0.2f, 1.45f + flap);
@@ -161,6 +203,7 @@ static void AngelWings(Mesh& m, P3 c, float open, float flap) {
 }
 
 static void Demon(Mesh& m, P3 c, P3 handL, P3 handR, float t) {
+    Mat material(MAT_SKIN);
     const unsigned red = 0x8E1710, dark = 0x3A0A08, bone = 0xD8C8A0;
     Ball(m, c + P(0, 0, 0.55f), 0.78f, 0.52f, 0.72f, red, 0.3f, false, 0.08f, 18);      // dada
     Ball(m, c + P(0, 0, -0.3f), 0.45f, 0.38f, 0.7f, red, 0.3f, false, 0.08f);           // perut
@@ -194,6 +237,7 @@ static void Demon(Mesh& m, P3 c, P3 handL, P3 handR, float t) {
 }
 
 static void Ufo(Mesh& m, P3 c, float t) {
+    Mat material(MAT_METAL);
     static const float R[7] = { 0.02f, 0.75f, 1.75f, 2.0f, 1.6f, 0.75f, 0.55f }, Z[7] = { -0.55f, -0.45f, -0.12f, 0, 0.16f, 0.42f, 0.45f };
     Surf(m, 36, 6, [&](float u, float v) {
         int j = (int)(v * 6 + 0.5f); float a = u * 6.2831853f + t * 2;
@@ -211,6 +255,7 @@ static void Ufo(Mesh& m, P3 c, float t) {
 }
 
 static void Hammer(Mesh& m, P3 head, P3 pivot) {
+    Mat material(MAT_METAL);
     P3 h = Norm(head - pivot), axis = Norm(Cross(h, P(0, 1, 0)));
     Tube(m, pivot, Mix(pivot, head, 0.5f), head, 0.14f, 0.14f, 0x7A4A22, 0.3f, 8, 10);
     for (int k = 1; k < 7; k++) {
@@ -234,6 +279,7 @@ static void Hammer(Mesh& m, P3 head, P3 pivot) {
 }
 
 static void Sword(Mesh& m, P3 tip) {
+    Mat material(MAT_METAL);
     static const float W[5] = { 0, 0.2f, 0.2f, 0.17f, 0.17f }, Z[5] = { 0, 0.45f, 1.2f, 2.1f, 2.2f };
     Surf(m, 4, 4, [&](float u, float v) {
         int j = (int)(v * 4 + 0.5f), i = (int)(u * 4 + 0.5f) % 4;
@@ -316,6 +362,7 @@ static void LavaPool(Mesh& m, float r, float t) {
         col = 0xFF000000u | rgb;
         return P(cosf(a) * d * r, sinf(a) * d * r, 0.07f + (n - 0.5f) * 0.14f);
     });
+    Mat material(MAT_ROCK);
     for (int i = 0; i < 14; i++) {
         float a = i * 6.2831853f / 14;
         Ball(m, P(cosf(a) * r, sinf(a) * r, 0.05f), 0.32f, 0.32f, 0.18f + Hash(i, 3) * 0.25f, 0x3A2620, 0.1f, false, 0.7f, 8);
@@ -323,6 +370,7 @@ static void LavaPool(Mesh& m, float r, float t) {
 }
 // rantai: mata rantai berbentuk cincin, selang-seling tegak dan datar
 static void Chain(Mesh& m, P3 a, P3 b, float sag, unsigned rgb) {
+    Mat material(MAT_METAL);
     P3 d = b - a;
     int n = (int)(sqrtf(Dot(d, d)) / 0.19f);
     if (n < 2) return;
@@ -348,6 +396,7 @@ static void Spike(Mesh& m, P3 base, P3 tip, float r, unsigned rgb, float gloss =
 }
 
 static void Tombstone(Mesh& m, float up) {
+    Mat material(MAT_ROCK);
     Surf(m, 16, 8, [&](float u, float v) {
         float a = u * 3.14159265f, x = -cosf(a) * 0.65f, top = (1.15f + sinf(a) * 0.5f) * up;
         return P(x, 0.6f, top * v);
