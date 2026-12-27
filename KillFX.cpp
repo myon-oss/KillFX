@@ -14,10 +14,23 @@ static Vec3 V(float x, float y, float z) { Vec3 v = { x, y, z }; return v; }
 
 // ---------------------------------------------------------------- memori
 static bool Readable(const void* p, size_t len) {
+    static const char* lo[16];
+    static const char* hi[16];
+    static DWORD stamp;
+    static int next;
+    const DWORD now = GetTickCount() / 8;
+    if (now != stamp) { stamp = now; memset(hi, 0, sizeof(hi)); }
+    const char* a = (const char*)p;
+    for (int i = 0; i < 16; i++)
+        if (a >= lo[i] && a + len <= hi[i]) return true;
     MEMORY_BASIC_INFORMATION m;
     if (!p || !VirtualQuery(p, &m, sizeof(m))) return false;
     if (m.State != MEM_COMMIT || (m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-    return (const char*)p + len <= (const char*)m.BaseAddress + m.RegionSize;
+    if (a + len > (const char*)m.BaseAddress + m.RegionSize) return false;
+    lo[next] = (const char*)m.BaseAddress;
+    hi[next] = lo[next] + m.RegionSize;
+    next = (next + 1) % 16;
+    return true;
 }
 template <class T> static T Read(uintptr_t a, T def = T()) {
     return Readable((void*)a, sizeof(T)) ? *(T*)a : def;
@@ -31,12 +44,12 @@ static int g_testKey = VK_END, g_menuKey = VK_INSERT;
 static const int STYLES = 16;
 static std::vector<uint8_t> g_wav[SOUNDS][4];
 static const int SOUND_MAX = SOUNDS + 3;       // OFF, OTOMATIS, ACAK, daftar, FILE
-enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_QUAL, O_SKIN, O_GUN, O_VICTIM, O_BODY, O_N };
-static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1, 30, 100, 0, 1, 0, 0, 1, 1 };
-static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0 };
-static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6, 2, 4, 1, 1, 6 };
-static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1, 1, 1, 1, 1, 1 };
-static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "AURA", "KUALITAS", "SKIN", "HOLO SENJATA", "KORBAN BERCAHAYA", "EFEK BADAN" };
+enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_QUAL, O_SKIN, O_GUN, O_VICTIM, O_BODY, O_CLEAN, O_N };
+static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1, 30, 100, 0, 1, 0, 0, 1, 1, 1 };
+static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0, 0 };
+static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6, 2, 4, 1, 1, 6, 1 };
+static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1, 1, 1, 1, 1, 1, 1 };
+static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "AURA", "KUALITAS", "SKIN", "HOLO SENJATA", "KORBAN BERCAHAYA", "EFEK BADAN", "MODE ELEGAN" };
 static const char* STYLE_NAME[STYLES + 1] = { "KRISTAL", "PETIR", "API NERAKA", "LUBANG HITAM", "SAYAP MALAIKAT", "KEMBANG API", "PEDANG LANGIT", "BADAI ES", "IBLIS LAVA", "UFO CULIK",
     "METEOR", "TORNADO", "PALU RAKSASA", "GURITA LAUT", "MATRIX", "KUBURAN", "ACAK" };
 static const char* SOUND_NAME[SOUND_MAX + 1] = { "OFF", "OTOMATIS", "ACAK", "KRISTAL", "PETIR", "API", "SEDOTAN VOID", "MALAIKAT",
@@ -397,6 +410,7 @@ static void UpdateNative() {
             if (ev.style != e.style) continue;
             unsigned bit = 1u << n++;
             if ((e.fired & bit) || e.age < ev.at * g_opt[O_TIME] / 100.0f) continue;
+            if (g_opt[O_CLEAN] && n > 1) continue;              // elegan: satu partikel GTA per efek
             e.fired |= bit;
             int slot = 0;
             while (slot < 48 && g_live[slot].sys) slot++;
@@ -703,6 +717,8 @@ static void MatState(bool on) {
     g_dev->SetSamplerState(0, D3DSAMP_ADDRESSU, on ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP);
     g_dev->SetSamplerState(0, D3DSAMP_ADDRESSV, on ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP);
 }
+static bool ByMaterial(const STri& a, const STri& b) { return a.mat < b.mat; }
+static bool g_depthOk;                      // true saat menggambar di dalam dunia game
 static void DrawMesh(const Vec3& o, float ground, float alpha) {
 
     g_tris.clear();
@@ -723,7 +739,7 @@ static void DrawMesh(const Vec3& o, float ground, float alpha) {
         if (k < 3 || below == 3) continue;
         g_tris.push_back(out);
     }
-    std::sort(g_tris.begin(), g_tris.end(), Farther);
+    std::sort(g_tris.begin(), g_tris.end(), g_depthOk ? ByMaterial : Farther);
     Blend(false);
     g_dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
     int mat = -1;
@@ -801,10 +817,10 @@ static void Deco(int style, float t) {
             for (int i = 0; i < 4; i++) {
                 float sx = i % 2 ? 1.0f : -1.0f, sy = i < 2 ? 1.0f : -1.0f;
                 P3 anchor = P(sx * 1.8f, sy * 1.3f, g + 0.25f);
-                P3 end = a.victim + P(sx * 0.2f, 0, i < 2 ? 0.25f : -0.45f);
+                P3 end = a.victim + P(sx * (i < 2 ? 0.3f : 0.16f), 0, i < 2 ? 0.95f - a.grab * 0.5f : -0.6f);
                 Chain(g_mesh, anchor, Mix(anchor, end, grow), 0.3f * (1 - a.grab), a.grab < 0.5f ? 0x8A8078 : 0xD05018);
             }
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 8 && !g_opt[O_CLEAN]; i++) {
             float a = i * 0.785f + 0.39f;
             Spike(g_mesh, P(cosf(a) * 2.6f, sinf(a) * 2.6f, g), P(cosf(a) * 2.9f, sinf(a) * 2.9f, g + 1.3f * Sat(t * 2 - i * 0.08f)), 0.17f, 0x2A1410);
         }
@@ -1035,7 +1051,7 @@ static void Models(const Effect& e, float t) {
         break; }
     default: break;
     }
-    Deco(e.style, t);
+    if (!g_opt[O_CLEAN] || e.style == 8) Deco(e.style, t);
     g_mGround = ground;
     g_mAlpha = alpha;
 }
@@ -1047,7 +1063,7 @@ static void DrawModels(const Effect& e, float t) {
     const int i = (int)(&e - g_fx);
     const DWORD now = GetTickCount();
     const bool synced = e.style == 4 || e.style == 8 || e.style == 13;
-    if (synced || now - built[i] >= 33 || e.age < age[i] || cache[i].empty()) {
+    if (now - built[i] >= (synced ? 33u : 66u) || e.age < age[i] || cache[i].empty()) {
         Models(e, t);
         cache[i] = g_mesh;
         built[i] = now; ground[i] = g_mGround; alpha[i] = g_mAlpha;
@@ -1061,11 +1077,36 @@ static void DrawModels(const Effect& e, float t) {
 static uintptr_t PedAt(int i) { return Read<uintptr_t>(Read<uintptr_t>(0xB74490)) + (uintptr_t)i * 0x7C4; }
 // Duplikat hanya ada di layar Anda; server dan pemain lain tidak terpengaruh
 // animasi bawaan ped.ifp
+// muat killfx.ifp (animasi buatan sendiri) lewat fungsi game; 0 bila file tidak ada
+static uintptr_t CustomBlock() {
+    typedef uintptr_t(__cdecl* Get_t)(const char*);
+    uintptr_t block = ((Get_t)0x4D3940)("killfx");
+    if (block && Read<BYTE>(block + 0x10)) return block;
+    static DWORD tried;
+    if (tried && GetTickCount() - tried < 10000) return 0;
+    tried = GetTickCount();
+    char path[MAX_PATH + 16];
+    snprintf(path, sizeof(path), "%skillfx.ifp", g_dir);
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) return 0;
+    void* stream = ((void*(__cdecl*)(int, int, const void*))0x7ECEF0)(2, 1, path);      // RwStreamOpen
+    if (!stream) return 0;
+    ((void(__cdecl*)(void*, bool, const void*))0x4D47F0)(stream, true, NULL);           // CAnimManager::LoadAnimFile
+    ((int(__cdecl*)(void*, void*))0x7ECE20)(stream, NULL);                              // RwStreamClose
+    block = ((Get_t)0x4D3940)("killfx");
+    return block && Read<BYTE>(block + 0x10) ? block : 0;
+}
+
 static void Animate(uintptr_t ped, const char* name) {
     uintptr_t clump = Read<uintptr_t>(ped + 0x18);
-    void* block = ((void*(__cdecl*)(const char*))0x4D3940)("ped");
+    typedef uintptr_t(__cdecl* Get_t)(const char*);
+    uintptr_t block = 0;
+    if (!strncmp(name, "kx_", 3)) {
+        block = CustomBlock();
+        if (!block) name = "FALL_fall";      // cadangan bila killfx.ifp belum dipasang
+    }
+    if (!block) block = ((Get_t)0x4D3940)("ped");
     if (!clump || !block) return;
-    void* anim = ((void*(__cdecl*)(const char*, void*))0x4D42F0)(name, block);
+    void* anim = ((void*(__cdecl*)(const char*, uintptr_t))0x4D42F0)(name, block);
     if (anim) ((void*(__cdecl*)(uintptr_t, void*, int, float))0x4D4410)(clump, anim, 2, 8.0f);
 }
 // putar badan: roll (miring), pitch (jungkir), yaw (putar)
@@ -1093,7 +1134,7 @@ static void Carry(Effect& e) {
     FaceCamera(o);
     float yaw = atan2f(-g_right.y, -g_right.x), pitch = 0, roll = 0;    // menghadap kamera
     float z = 0, side = 0, deep = 0;
-    const char* anim = "FALL_fall";
+    const char* anim = "kx_whirl";
     bool gone = false;
     Vec3 p = o;
 
@@ -1104,12 +1145,12 @@ static void Carry(Effect& e) {
         else { z = -0.83f; pitch = flat; anim = "KO_shot_front"; }
         break; }
     case 1:                                 // petir: kejang
-        anim = "handsup";
-        if (t < 1.2f) { side = sinf(t * 90) * 0.09f; z = 0.35f + sinf(t * 70) * 0.08f; roll = sinf(t * 55) * 0.25f; yaw += sinf(t * 40) * 0.4f; }
+        anim = "kx_shock";
+        if (t < 1.2f) { side = sinf(t * 90) * 0.06f; z = 0.35f + sinf(t * 70) * 0.05f; }
         else { z = -0.83f; pitch = flat; anim = "KO_shot_front"; }
         break;
     case 2:                                 // api: meronta berputar lalu roboh
-        if (t < 1.6f) { yaw += sinf(t * 9) * 2.2f; side = sinf(t * 7) * 0.35f; roll = sinf(t * 13) * 0.2f; }
+        if (t < 1.6f) { anim = "kx_held"; yaw += sinf(t * 5) * 1.2f; side = sinf(t * 4) * 0.25f; }
         else { z = -0.83f; pitch = flat; anim = "KO_shot_front"; }
         break;
     case 3: {                               // lubang hitam: tersedot berputar
@@ -1121,34 +1162,33 @@ static void Carry(Effect& e) {
     case 4: {                               // malaikat: ambil ancang-ancang, terbang melingkar, melesat
         AngelAct a = Angels(t);
         side = a.pos.x; deep = a.pos.y; z = a.pos.z; roll = a.roll; pitch = a.pitch;
-        anim = t < 0.35f ? "cower" : "FALL_glide";
+        anim = t < 0.35f ? "cower" : "kx_fly";
         gone = t > 3.9f;
         break; }
     case 5:                                 // kembang api: meluncur ke langit
-        anim = "handsup"; z = 1.6f * t * t; yaw += t * 9; gone = t > 2.1f;
+        anim = "kx_shock"; z = 1.6f * t * t; yaw += t * 9; gone = t > 2.1f;
         break;
     case 6:                                 // pedang: terhempas telentang
-        if (t < 0.18f) anim = "handsup";
+        if (t < 0.18f) anim = "kx_shock";
         else { float k = Sat((t - 0.18f) * 4); pitch = flat * k; z = -0.83f * k; anim = "KO_shot_front"; }
         break;
     case 7:                                 // es: membeku, sedikit terangkat
-        anim = "handsup"; z = Sat(t * 1.5f) * 0.45f; side = t < 0.5f ? sinf(t * 60) * 0.04f : 0;
+        anim = "kx_shock"; z = Sat(t * 1.5f) * 0.45f; side = t < 0.5f ? sinf(t * 60) * 0.04f : 0;
         break;
     case 8: {                               // iblis: meronta, direbut, diangkat, dibawa masuk lava
         DemonAct a = Demons(t);
         side = a.victim.x; deep = a.victim.y; z = a.victim.z;
-        anim = fmodf(t, 0.8f) < 0.4f ? "drown" : "FALL_fall";
-        roll = sinf(t * 15) * 0.35f; pitch = -0.25f * a.grab + sinf(t * 11) * 0.3f; yaw += sinf(t * 8) * 0.5f;
+        anim = a.grab < 0.5f ? "kx_demon" : "kx_held";
+        roll = sinf(t * 7) * 0.12f; pitch = -0.2f * a.grab; yaw += sinf(t * 5) * 0.2f;
         gone = a.dive >= 1;
         break; }
-    case 9: {                               // UFO: terangkat berputar pelan
+    case 9: {                               // UFO: lemas terangkat berputar pelan
         float lift = Sat((t - 1.0f) / 1.9f);
-        z = lift * 4; yaw += lift * 7; pitch = -0.5f * sinf(lift * 3.14159f); roll = sinf(t * 3) * 0.3f * lift;
-        if (t < 1.0f) anim = "handsup";
+        anim = "kx_limp"; z = lift * 4; yaw += lift * 5; roll = sinf(t * 2) * 0.2f * lift;
         gone = lift >= 1;
         break; }
     case 10:                                // meteor: terpental jauh
-        if (t < 0.6f) anim = "handsup";
+        if (t < 0.6f) anim = "kx_shock";
         else {
             float k = t - 0.6f;
             side = k * 3.5f; z = 5 * k - 4.9f * k * k;
@@ -1167,12 +1207,12 @@ static void Carry(Effect& e) {
     case 13: {                              // gurita: dililit, diayun, dibanting, ditenggelamkan
         OctoAct a = Octos(t);
         side = a.victim.x; deep = a.victim.y; z = a.victim.z;
-        anim = a.held < 1 ? "cower" : (fmodf(t, 0.9f) < 0.45f ? "drown" : "FALL_fall");
-        roll = -a.victim.x * 0.6f + sinf(t * 14) * 0.2f; pitch = sinf(t * 9) * 0.35f; yaw += sinf(t * 7) * 0.4f;
+        anim = a.held < 1 ? "kx_demon" : "kx_octo";
+        roll = -a.victim.x * 0.5f; pitch = sinf(t * 5) * 0.15f; yaw += sinf(t * 4) * 0.25f;
         gone = z < -2.3f;
         break; }
     case 14:                                // matrix: glitch lalu hilang
-        anim = "handsup"; z = t * 0.35f; side = sinf(floorf(t * 14) * 9.7f) * 0.25f; yaw += floorf(t * 8) * 1.3f;
+        anim = "kx_shock"; z = t * 0.35f; side = sinf(floorf(t * 14) * 9.7f) * 0.25f; yaw += floorf(t * 8) * 1.3f;
         gone = t > 2.0f || (t > 1.2f && sinf(t * 40) > 0);
         break;
     default:                                // kuburan: roboh lalu tenggelam ke makam
@@ -1188,35 +1228,18 @@ static void Carry(Effect& e) {
     Pose(e.clone, gone ? hidden : p, yaw, pitch, roll);
 }
 
-// emote memakai animasi bawaan GTA SA (anim.img), hanya terlihat di layar sendiri
-struct Emote { const char* title; const char* block; const char* anim; };
+// emote buatan sendiri (killfx.ifp), hanya terlihat di layar sendiri
+struct Emote { const char* title; const char* anim; };
 static const Emote EMOTE[] = {
-    { "GOYANG", "DANCING", "dance_loop" }, { "DISKO", "DANCING", "DAN_Loop_A" }, { "DADAH", "ON_LOOKERS", "wave_loop" },
-    { "SANG JUARA", "CASINO", "manwinb" }, { "YEL YEL", "RIOT", "RIOT_CHANT" }, { "TAI CHI", "PARK", "Tai_Chi_Loop" },
-    { "NGERAP", "RAPPING", "RAP_A_Loop" },
+    { "GOYANG", "kx_goyang" }, { "HORMAT", "kx_hormat" }, { "SANG JUARA", "kx_juara" }, { "DAB", "kx_dab" },
+    { "DADAH", "kx_dadah" }, { "GARUDA", "kx_garuda" }, { "BINARAGA", "kx_binaraga" },
 };
 static const int EMOTES = sizeof(EMOTE) / sizeof(EMOTE[0]);
 static int g_emote = -1;
 static DWORD g_emoteStart;
 
-// muat blok animasi bila belum ada, lalu kembalikan alamatnya
-static uintptr_t AnimBlock(const char* name) {
-    typedef uintptr_t(__cdecl* Get_t)(const char*);
-    uintptr_t first = ((Get_t)0x4D3940)("ped"), block = ((Get_t)0x4D3940)(name);   // "ped" = blok nomor 0
-    if (!first || !block || block < first || (block - first) % 0x20 || (block - first) / 0x20 >= 180) return 0;
-    if (!Read<BYTE>(block + 0x10)) {
-        ((void(__cdecl*)(int, int))0x4087E0)(25575 + (int)((block - first) / 0x20), 0x0C);    // CStreaming::RequestModel
-        ((void(__cdecl*)(bool))0x40EA10)(false);                                              // LoadAllRequestedModels
-    }
-    return Read<BYTE>(block + 0x10) ? block : 0;
-}
 static void PlayEmote() {
-    uintptr_t me = LocalPed(), clump = Read<uintptr_t>(me + 0x18);
-    if (g_emote < 0 || !clump) return;
-    uintptr_t block = AnimBlock(EMOTE[g_emote].block);
-    if (!block) return;
-    void* anim = ((void*(__cdecl*)(const char*, uintptr_t))0x4D42F0)(EMOTE[g_emote].anim, block);
-    if (anim) ((void*(__cdecl*)(uintptr_t, void*, int, float))0x4D4410)(clump, anim, 2, 6.0f);
+    if (g_emote >= 0 && LocalPed() && CustomBlock()) Animate(LocalPed(), EMOTE[g_emote].anim);
 }
 static void StartEmote(int e) {
     g_emote = e;
@@ -1230,13 +1253,18 @@ static void StopEmote() {
 static void DrawWorld(const Effect& e, DWORD col) {
     const float t = e.age * 100.0f / g_opt[O_TIME];
     const float fade = t < 1.6f ? 1 : Sat(1 - (t - 1.6f) / 0.9f);
-    const int n = (20 + e.level * 8) * g_opt[O_COUNT] / 100 * (g_opt[O_QUAL] + 2) / 4;
+    const int n = (20 + e.level * 8) * g_opt[O_COUNT] / 100 * (g_opt[O_QUAL] + 2) / (g_opt[O_CLEAN] ? 10 : 4);
     const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.98f);
     g_origin = o;
     FaceCamera(o);
     g_scale = g_opt[O_SIZE] / 100.0f * (1 + e.level * 0.08f);
     if (t < 0.6f) Ring(V(g.x, g.y, g.z + 0.05f), 0.6f + t * 6, 0.1f, Col(col, 1 - t / 0.6f));
-    if (t < 2.2f) {                         // lingkaran sihir berputar di tanah
+    if (g_opt[O_CLEAN] && t < 2.2f) {       // satu cincin halus saja
+        float in = Sat(t * 5) * Sat((2.2f - t) * 2);
+        Ring(V(g.x, g.y, g.z + 0.06f), 1.5f * Sat(t * 3), 0.03f, Col(col, in * 0.8f));
+        Sprite(V(g.x, g.y, g.z + 0.1f), 1.5f, Col(col, in * 0.25f), TX_GLOW, 0);
+    }
+    if (!g_opt[O_CLEAN] && t < 2.2f) {      // lingkaran sihir berputar di tanah
         float in = Sat(t * 5) * Sat((2.2f - t) * 2), rad = 1.7f * (1 - (1 - Sat(t * 3)) * (1 - Sat(t * 3)));
         const Vec3 f = V(g.x, g.y, g.z + 0.06f);
         Ring(f, rad, 0.05f, Col(col, in));
@@ -1262,7 +1290,7 @@ static void DrawWorld(const Effect& e, DWORD col) {
     }
     DrawModels(e, t);
     Vec3 vp;
-    if (CloneAlive(e) && EntityPos(e.clone, vp) && vp.z > g.z - 0.5f) {   // pita cahaya mengelilingi korban
+    if (!g_opt[O_CLEAN] && CloneAlive(e) && EntityPos(e.clone, vp) && vp.z > g.z - 0.5f) {   // pita cahaya mengelilingi korban
         float keep = g_scale, show = Sat(t * 3) * Sat((2.4f - t) * 2);
         g_scale = 1;
         for (int h = 0; h < 2; h++)
@@ -1528,9 +1556,17 @@ static void DrawBody() {
     const DWORD col = Tint(base[kind]);
     Blend(true);
     if (kind == 1) {
-        AngelWings(g_mesh, P(0, -0.12f, -0.05f), 0.72f, sinf(t * 3.2f) * 0.22f);
+        static Mesh wings;
+        static DWORD built;
+        if (wings.empty() || GetTickCount() - built >= 50) {
+            AngelWings(g_mesh, P(0, -0.12f, -0.05f), 0.72f, sinf(t * 3.2f) * 0.22f);
+            wings.swap(g_mesh);
+            built = GetTickCount();
+        }
+        g_mesh.swap(wings);
         DrawMesh(p, p.z - 30, 0.82f);
-        for (int i = 0; i < 26; i++) {
+        g_mesh.swap(wings);
+        for (int i = 0; i < (g_opt[O_CLEAN] ? 8 : 26); i++) {
             float k = fmodf(t * 0.5f + i * 0.0385f, 1.0f), x = (i % 2 ? 1 : -1) * (0.3f + (i % 7) * 0.22f);
             Sprite(V(p.x - right.x * x - fwd.x * 0.45f, p.y - right.y * x - fwd.y * 0.45f, p.z + 0.9f - k * 1.6f), 0.07f * (1 - k), Col(col, 1 - k), TX_STAR, t * 2 + i);
         }
@@ -1786,6 +1822,7 @@ static void DrawMenu(float sw, float sh, bool focus) {
 
     const float lx = X + u * 14, ly = Y + u * 56, lw = u * 290;
     if (g_tab == 0) {
+        Toggle("MODE ELEGAN - LEBIH RINGAN", O_CLEAN, lx, ly + u * 232, lw);
         for (int i = 0; i <= STYLES; i++)
             if (Button(STYLE_NAME[i], lx + (i % 2) * u * 147, ly + (i / 2) * u * 25, u * 143, u * 22, g_opt[O_STYLE] == i)) g_opt[O_STYLE] = i;
     } else if (g_tab == 1) {
@@ -1807,6 +1844,7 @@ static void DrawMenu(float sw, float sh, bool focus) {
         if (Button("BERHENTI", lx, ly + u * 194, lw, u * 22, false)) StopEmote();
         Label("CEPAT - CTRL 1 SAMPAI 7", lx, ly + u * 224, u, Col(0x7888A8, 1));
         Label("HANYA TERLIHAT DI LAYARMU", lx, ly + u * 238, u, Col(0x7888A8, 1));
+        if (!CustomBlock()) Label("KILLFX.IFP BELUM ADA DI FOLDER GTA", lx, ly + u * 254, u, Col(0xFF6060, 1));
     } else {
         static const int TOG[8] = { O_ON, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_SOUND, O_SOUND };
         static const char* TOGN[6] = { "PLUGIN AKTIF", "KILATAN LAYAR", "TEKS KILL", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN" };
@@ -1991,7 +2029,7 @@ static bool SaveState(IDirect3DDevice9* dev) {
 }
 
 static void DrawEffects() {
-    g_detail = g_opt[O_QUAL] == 0 ? 0.6f : g_opt[O_QUAL] == 1 ? 1.0f : 1.5f;
+    g_detail = g_opt[O_QUAL] == 0 ? 0.45f : g_opt[O_QUAL] == 1 ? 0.65f : 1.0f;
     Blend(true);
     for (int i = 0; i < 6; i++) if (g_fx[i].on) DrawWorld(g_fx[i], FxColor(g_fx[i]));
     Blend(true);
@@ -2016,7 +2054,9 @@ static void RenderWorld() {
     dev->SetRenderState(D3DRS_ZENABLE, TRUE);
     dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
     dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    g_depthOk = true;
     DrawEffects();
+    g_depthOk = false;
     g_state->Apply();
     DrawHolograms();                        // setelah state game dipulihkan
     if (!g_lateHook) DrawGunHolo();
