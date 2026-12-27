@@ -31,12 +31,12 @@ static int g_testKey = VK_END, g_menuKey = VK_INSERT;
 static const int STYLES = 16;
 static std::vector<uint8_t> g_wav[SOUNDS][4];
 static const int SOUND_MAX = SOUNDS + 3;       // OFF, OTOMATIS, ACAK, daftar, FILE
-enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_QUAL, O_N };
-static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1, 30, 100, 0, 1 };
-static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0 };
-static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6, 2 };
-static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1, 1 };
-static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "AURA", "KUALITAS" };
+enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_QUAL, O_SKIN, O_GUN, O_VICTIM, O_N };
+static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1, 30, 100, 0, 1, 0, 0, 1 };
+static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0 };
+static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6, 2, 4, 1, 1 };
+static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1, 1, 1, 1, 1 };
+static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "AURA", "KUALITAS", "SKIN", "HOLO SENJATA", "KORBAN BERCAHAYA" };
 static const char* STYLE_NAME[STYLES + 1] = { "KRISTAL", "PETIR", "API NERAKA", "LUBANG HITAM", "SAYAP MALAIKAT", "KEMBANG API", "PEDANG LANGIT", "BADAI ES", "IBLIS LAVA", "UFO CULIK",
     "METEOR", "TORNADO", "PALU RAKSASA", "GURITA LAUT", "MATRIX", "KUBURAN", "ACAK" };
 static const char* SOUND_NAME[SOUND_MAX + 1] = { "OFF", "OTOMATIS", "ACAK", "KRISTAL", "PETIR", "API", "SEDOTAN VOID", "MALAIKAT",
@@ -1365,6 +1365,7 @@ static void Test() {
     Spawn("PLAYER TEST", p, false);
 }
 // ---------------------------------------------------------------- aura senjata
+static const char* SKIN_NAME[5] = { "MATI", "HOLOGRAM", "PLASMA", "EMAS HIDUP", "HANTU" };
 static const char* AURA_NAME[7] = { "MATI", "BARA API", "ALIRAN PETIR", "KABUT ES", "PRISMA", "SERBUK EMAS", "ORBIT VOID" };
 static const DWORD AURA_COL[7] = { 0, 0xFF7018, 0x60A0FF, 0xA0F0FF, 0xFF40FF, 0xFFC830, 0x9040FF };
 
@@ -1605,9 +1606,9 @@ static void DrawMenu(float sw, float sh, bool focus) {
     Round(X, Y, W, H, u * 10, Col(0x121828, 0.98f), Col(0x0A0E1A, 0.98f));
     Label("KILLFX", X + u * 14, Y + u * 12, u * 2.6f, Col(0xFF8A40, 1));
     Label("STUDIO", X + u * 14, Y + u * 34, u * 1.1f, Col(0x8898B8, 1));
-    static const char* TABS[4] = { "KILL EFEK", "AURA SENJATA", "PENGATURAN", "EMOTE" };
-    for (int i = 0; i < 4; i++)
-        if (Button(TABS[i], X + u * (104 + i * 96), Y + u * 14, u * 92, u * 24, g_tab == i)) g_tab = i;
+    static const char* TABS[5] = { "KILL EFEK", "AURA SENJATA", "PENGATURAN", "EMOTE", "SKIN" };
+    for (int i = 0; i < 5; i++)
+        if (Button(TABS[i], X + u * (96 + i * 79), Y + u * 14, u * 76, u * 24, g_tab == i)) g_tab = i;
     if (Button("X", X + W - u * 30, Y + u * 14, u * 20, u * 24, false)) { ShowMenu(false); return; }
 
     const float lx = X + u * 14, ly = Y + u * 56, lw = u * 290;
@@ -1618,6 +1619,12 @@ static void DrawMenu(float sw, float sh, bool focus) {
         for (int i = 0; i < 7; i++)
             if (Button(AURA_NAME[i], lx, ly + i * u * 30, lw, u * 26, g_opt[O_AURA] == i)) g_opt[O_AURA] = i;
         Label("AKTIF SAAT MEMEGANG SENJATA", lx, ly + u * 222, u, Col(0x7888A8, 1));
+    } else if (g_tab == 4) {
+        for (int i = 0; i < 5; i++)
+            if (Button(SKIN_NAME[i], lx, ly + i * u * 30, lw, u * 26, g_opt[O_SKIN] == i)) g_opt[O_SKIN] = i;
+        Toggle("HOLOGRAM SENJATA", O_GUN, lx, ly + u * 164, lw);
+        Toggle("KORBAN BERCAHAYA", O_VICTIM, lx, ly + u * 190, lw);
+        Label("WARNA DAN KECERAHAN DI KANAN", lx, ly + u * 222, u, Col(0x7888A8, 1));
     } else if (g_tab == 3) {
         for (int i = 0; i < EMOTES; i++)
             if (Button(EMOTE[i].title, lx, ly + i * u * 27, lw, u * 24, g_emote == i)) { ShowMenu(false); StartEmote(i); return; }
@@ -1660,6 +1667,88 @@ static void DrawMenu(float sw, float sh, bool focus) {
     Text("AUTHOR: VIELLA AKA DHAMAR FROM YK", X + W / 2, Y + H - u * 13, u * 1.1f, Col(0xFF8A40, 1));
     // kursor
     Tri(g_mx, g_my, g_mx + u * 12, g_my + u * 9, g_mx + u * 3, g_my + u * 15, Col(0xFFFFFF, 1), Col(0xFF8A40, 1), Col(0xFF8A40, 1));
+}
+
+// ---------------------------------------------------------------- hologram skin & senjata
+// Model asli digambar ulang; saat itu warnanya diganti lewat hook DrawIndexedPrimitive
+typedef HRESULT(STDMETHODCALLTYPE* Dip_t)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
+static Dip_t g_dip;
+static bool g_holo;
+static DWORD g_holoFill, g_holoWire;
+
+static HRESULT STDMETHODCALLTYPE HookDip(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, INT base, UINT minv, UINT num, UINT start, UINT count) {
+    if (!g_holo) return g_dip(d, type, base, minv, num, start, count);
+    static const D3DRENDERSTATETYPE RS[] = { D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC,
+                                             D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE, D3DRS_TEXTUREFACTOR, D3DRS_FILLMODE, D3DRS_CULLMODE, D3DRS_DEPTHBIAS };
+    static const D3DTEXTURESTAGESTATETYPE TS[] = { D3DTSS_COLOROP, D3DTSS_COLORARG1, D3DTSS_ALPHAOP, D3DTSS_ALPHAARG1 };
+    DWORD rs[12], ts[4], op1 = 0;
+    IDirect3DPixelShader9* ps = NULL;
+    for (int i = 0; i < 12; i++) d->GetRenderState(RS[i], &rs[i]);
+    for (int i = 0; i < 4; i++) d->GetTextureStageState(0, TS[i], &ts[i]);
+    d->GetTextureStageState(1, D3DTSS_COLOROP, &op1);
+    d->GetPixelShader(&ps);
+    d->SetPixelShader(NULL);
+    float bias = -0.00002f;                 // sedikit di depan permukaan asli
+    const DWORD val[12] = { TRUE, D3DBLEND_SRCALPHA, D3DBLEND_ONE, TRUE, FALSE, D3DCMP_LESSEQUAL, FALSE, FALSE, g_holoFill,
+                            D3DFILL_SOLID, rs[10], *(DWORD*)&bias };
+    for (int i = 0; i < 12; i++) d->SetRenderState(RS[i], val[i]);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TFACTOR);
+    d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    HRESULT hr = g_dip(d, type, base, minv, num, start, count);
+    if (g_holoWire >> 24) {                 // lapisan jaring
+        d->SetRenderState(D3DRS_TEXTUREFACTOR, g_holoWire);
+        d->SetRenderState(D3DRS_FILLMODE, D3DFILL_WIREFRAME);
+        g_dip(d, type, base, minv, num, start, count);
+    }
+    for (int i = 0; i < 12; i++) d->SetRenderState(RS[i], rs[i]);
+    for (int i = 0; i < 4; i++) d->SetTextureStageState(0, TS[i], ts[i]);
+    d->SetTextureStageState(1, D3DTSS_COLOROP, op1);
+    d->SetPixelShader(ps);
+    if (ps) ps->Release();
+    return hr;
+}
+
+static void SetHolo(int kind) {
+    const float t = GetTickCount() % 100000 / 1000.0f, pulse = 0.5f + 0.5f * sinf(t * 4);
+    float b = g_opt[O_BRIGHT] / 100.0f;
+    if (kind == 2) { DWORD c = Tint(0xB040FF); g_holoFill = Col(c, (0.3f + 0.3f * pulse) * b); g_holoWire = Col(0xFF80FF, 0.18f * b); }
+    else if (kind == 3) { g_holoFill = Col(Tint(0xFFB020), (0.42f + 0.12f * pulse) * b); g_holoWire = Col(0xFFF0A0, 0.1f * b); }
+    else if (kind == 4) { g_holoFill = Col(Tint(0xC8E8FF), (0.16f + 0.1f * pulse) * b); g_holoWire = 0; }
+    else { DWORD c = Tint(0x18D8FF); g_holoFill = Col(c, (0.2f + 0.08f * pulse) * b); g_holoWire = Col(c, (0.4f + 0.2f * pulse) * b); }
+}
+// tipe objek RenderWare: 1 = atomic, 2 = clump
+static void RenderModel(uintptr_t obj) {
+    if (!obj) return;
+    BYTE type = Read<BYTE>(obj);
+    if (type == 2) ((void(__cdecl*)(uintptr_t))0x749B20)(obj);                  // RpClumpRender
+}
+static bool SkinActive() {
+    if (!g_opt[O_ON] || !g_dip) return false;
+    if (LocalPed() && (g_opt[O_SKIN] || g_opt[O_GUN])) return true;
+    for (int i = 0; i < 6; i++) if (g_fx[i].on && g_opt[O_VICTIM]) return true;
+    return false;
+}
+static void DrawHolograms() {
+    if (!SkinActive()) return;
+    uintptr_t me = LocalPed();
+    if (me && (g_opt[O_SKIN] || g_opt[O_GUN])) {
+        g_holo = true;
+        if (g_opt[O_SKIN]) { SetHolo(g_opt[O_SKIN]); RenderModel(Read<uintptr_t>(me + 0x18)); }
+        if (g_opt[O_GUN]) { SetHolo(g_opt[O_SKIN] ? g_opt[O_SKIN] : 1); RenderModel(Read<uintptr_t>(me + 0x4F0)); }
+        g_holo = false;
+    }
+    for (int i = 0; i < 6 && g_opt[O_VICTIM]; i++) {
+        const Effect& e = g_fx[i];
+        if (!e.on || !CloneAlive(e)) continue;
+        static const int KIND[STYLES] = { 2, 1, 3, 2, 3, 2, 1, 1, 3, 1, 3, 4, 3, 1, 1, 4 };
+        SetHolo(KIND[e.style]);
+        g_holo = true;
+        RenderModel(Read<uintptr_t>(e.clone + 0x18));
+        g_holo = false;
+    }
 }
 
 static void SetStates(IDirect3DDevice9* dev) {
@@ -1719,7 +1808,7 @@ static void RenderWorld() {
     bool any = false;
     for (int i = 0; i < 6; i++) any = any || g_fx[i].on;
     float sh = (float)Read<int>(0xC17048);
-    if ((!any && !AuraReady()) || sh <= 0 || !MakeTextures(dev)) return;
+    if ((!any && !AuraReady() && !SkinActive()) || sh <= 0 || !MakeTextures(dev)) return;
     uintptr_t cam = Read<uintptr_t>(0xC1703C);          // Scene.m_pRwCamera
     float n = Read<float>(cam + 0x80), f = Read<float>(cam + 0x84);
     if (n > 0.01f && n < 10 && f > n + 10) { g_near = n; g_far = f; }
@@ -1731,6 +1820,7 @@ static void RenderWorld() {
     dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
     DrawEffects();
     g_state->Apply();
+    DrawHolograms();                        // setelah state game dipulihkan
 }
 
 typedef void(__cdecl* Scene_t)();
@@ -1840,6 +1930,9 @@ static DWORD WINAPI Init(LPVOID) {
     HookWorld();
     void** slot = *(void***)Read<uintptr_t>(0xC97C28) + 17;            // Present
     g_present = (Present_t)*slot;
+    void** dip = slot + (82 - 17);          // DrawIndexedPrimitive = indeks 82
+    g_dip = (Dip_t)*dip;
+    Patch(dip, (void*)HookDip);
     void** reset = slot - 1;                // Reset = indeks 16
     g_reset = (Reset_t)*reset;
     Patch(reset, (void*)HookReset);
@@ -1848,6 +1941,7 @@ static DWORD WINAPI Init(LPVOID) {
         Sleep(1000);
         if (*slot == (void*)g_present) Patch(slot, (void*)HookPresent);
         if (*reset == (void*)g_reset) Patch(reset, (void*)HookReset);
+        if (*dip == (void*)g_dip) Patch(dip, (void*)HookDip);
     }
 }
 
