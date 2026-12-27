@@ -62,12 +62,13 @@ static unsigned Shade(P3 n, unsigned rgb, float gloss, bool glow, float alpha) {
     float d = Dot(n, light); if (d < 0) d = 0;
     float s = Dot(n, Norm(light + view)); if (s < 0) s = 0;
     s *= s; s *= s; s *= s; float s8 = s; s = s8 * s8 * s8 * gloss;     // pangkat 24 tanpa powf
-    float rim = 1 - fabsf(Dot(n, view)); rim = rim * rim * 0.35f;
-    float k = glow ? 1.0f : 0.28f + 0.85f * d;
+    float rim = 1 - fabsf(Dot(n, view)); rim = rim * rim * rim;
+    const float back[3] = { 70, 95, 140 };       // cahaya tepi kebiruan seperti film
+    float k = glow ? 1.0f : 0.14f + 0.92f * d;
     float c[3] = { (float)((rgb >> 16) & 255), (float)((rgb >> 8) & 255), (float)(rgb & 255) };
     unsigned out = (unsigned)(alpha * 255) << 24;
     for (int i = 0; i < 3; i++) {
-        float v = c[i] * k + (glow ? 0 : s * 255 + rim * c[i]);
+        float v = c[i] * k + (glow ? 0 : s * 230 + rim * back[i]);
         out |= (unsigned)(v > 255 ? 255 : v) << (16 - i * 8);
     }
     return out;
@@ -126,6 +127,11 @@ static void Ball(Mesh& m, P3 c, float rx, float ry, float rz, unsigned rgb, floa
 // tabung sepanjang kurva Bezier, jari-jari mengecil dari r0 ke r1
 static P3 Bez(P3 a, P3 b, P3 c, float t) { return Mix(Mix(a, b, t), Mix(b, c, t), t); }
 static void Tube(Mesh& m, P3 a, P3 b, P3 c, float r0, float r1, unsigned rgb, float gloss = 0.3f, int seg = 10, int sides = 8) {
+    if (g_detail < 0.99f) {                 // tabung ikut disederhanakan agar ringan
+        const float k = 0.25f + g_detail * 0.7f;
+        seg = (int)(seg * k + 0.5f); if (seg < 3) seg = 3;
+        sides = (int)(sides * k + 0.5f); if (sides < 4) sides = 4;
+    }
     Surf(m, sides, seg, [&](float u, float v) {
         P3 d = Norm(Bez(a, b, c, v < 0.98f ? v + 0.02f : 1) - Bez(a, b, c, v < 0.02f ? 0 : v - 0.02f));
         P3 s = Norm(Cross(d, fabsf(d.z) < 0.9f ? P(0, 0, 1) : P(1, 0, 0))), t = Cross(d, s);
@@ -135,25 +141,41 @@ static void Tube(Mesh& m, P3 a, P3 b, P3 c, float r0, float r1, unsigned rgb, fl
 }
 
 // ------------------------------------------------------------------ model
+static void Spike(Mesh& m, P3 base, P3 tip, float r, unsigned rgb, float gloss = 0.5f) {
+    Tube(m, base, Mix(base, tip, 0.5f), tip, r, 0.005f, rgb, gloss, 4, 6);
+}
+static void Glow(Mesh& m, P3 a, P3 b, P3 c, float r, unsigned rgb) {       // urat menyala
+    Surf(m, 5, 6, [&](float u, float v) {
+        P3 d = Norm(c - a), s = Norm(Cross(d, P(0, 1, 0))), t = Cross(d, s);
+        return Bez(a, b, c, v) + (s * cosf(u * 6.2831853f) + t * sinf(u * 6.2831853f)) * (r * sinf(3.14159f * (0.05f + 0.9f * v)));
+    }, Solid{ rgb }, 0, true);
+}
 static void Octopus(Mesh& m, float t, float rise) {
     Mat material(MAT_SKIN);
-    const unsigned skin = 0x9A2F6E;
-    Ball(m, P(0, 1.6f, -0.9f + rise * 1.7f), 0.85f, 0.8f, 1.05f, skin, 0.6f, false, 0.06f, 18);
+    const unsigned skin = 0x2C2440, belly = 0x8A6A74;
+    P3 head = P(0, 1.7f, -0.9f + rise * 1.9f);
+    Surf(m, 22, 18, [&](float u, float v) {                                     // mantel memanjang berkerut
+        float a = u * 6.2831853f, b = (v - 0.5f) * 3.14159265f, wr = 1 + 0.07f * sinf(a * 9) * cosf(b) + 0.04f * sinf(b * 14);
+        float up = sinf(b) > 0 ? sinf(b) : 0;
+        return head + P(cosf(a) * cosf(b) * 0.82f * wr * (1 - up * 0.25f), sinf(a) * cosf(b) * 0.78f * wr + up * up * 0.85f, sinf(b) * 1.25f);
+    }, Skin{ skin, 0.55f }, 0.7f);
     for (int s = -1; s <= 1; s += 2) {
-        P3 e = P(s * 0.38f, 0.9f, -0.95f + rise * 1.7f);
-        Ball(m, e, 0.2f, 0.16f, 0.2f, 0xF0C830, 0.9f, false, 0, 10);
-        Ball(m, e + P(0, -0.15f, 0), 0.13f, 0.04f, 0.035f, 0x100808, 0.9f, false, 0, 8);
+        P3 e = head + P(s * 0.4f, -0.66f, -0.1f);
+        Ball(m, e, 0.2f, 0.12f, 0.15f, 0x0C0610, 0.9f, false, 0, 10);
+        Ball(m, e + P(0, -0.1f, 0), 0.12f, 0.04f, 0.085f, 0xE8A010, 0, true, 0, 10);
+        Ball(m, e + P(0, -0.14f, 0), 0.022f, 0.012f, 0.075f, 0x000000, 0, true, 0, 6);
+        Tube(m, e + P(-s * 0.2f, -0.06f, 0.08f), e + P(s * 0.02f, -0.18f, 0.2f), e + P(s * 0.3f, 0.02f, 0.27f), 0.085f, 0.04f, skin, 0.5f, 7, 7);    // kelopak garang
     }
-    for (int j = 0; j < 7; j++) {
-        float a = j * 6.2831853f / 7 + 0.3f, w = sinf(t * 4 + j * 1.7f);
-        P3 root = P(cosf(a) * 1.5f, sinf(a) * 1.5f + 0.2f, -0.2f);
-        P3 mid = P(cosf(a) * (2.1f + w * 0.3f), sinf(a) * (2.1f + w * 0.3f), 2.1f * rise);
-        P3 tip = P(cosf(a + 0.9f + w * 0.3f) * 0.45f, sinf(a + 0.9f + w * 0.3f) * 0.45f, (0.5f + (j % 3) * 0.55f) * rise);
-        Tube(m, root, mid, tip, 0.3f, 0.035f, skin, 0.6f, 14, 9);
-        for (int k = 2; k < 9; k++) {
-            float v = k / 10.0f;
+    for (int j = 0; j < 8; j++) {
+        float a = j * 6.2831853f / 8 + 0.3f, w = sinf(t * 3.6f + j * 1.7f);
+        P3 root = P(cosf(a) * 1.45f, sinf(a) * 1.45f + 0.2f, -0.25f);
+        P3 mid = P(cosf(a + w * 0.2f) * (2.35f + w * 0.3f), sinf(a + w * 0.2f) * (2.35f + w * 0.3f), (2.3f + (j % 3) * 0.3f) * rise);
+        P3 tip = P(cosf(a + 1.1f + w * 0.4f) * 0.75f, sinf(a + 1.1f + w * 0.4f) * 0.75f, (0.4f + (j % 3) * 0.75f) * rise);
+        Tube(m, root, mid, tip, 0.3f, 0.012f, skin, 0.75f, 18, 9);
+        for (int k = 1; k < 9; k++) {                                          // penghisap
+            float v = k / 9.5f, r = 0.085f * (1.05f - v);
             P3 q = Bez(root, mid, tip, v);
-            Ball(m, q + Norm(P(-q.x, -q.y - 1.5f, -0.3f)) * (0.3f - 0.26f * v), 0.07f * (1.2f - v), 0.07f * (1.2f - v), 0.07f * (1.2f - v), 0xF0B8C8, 0.5f, false, 0, 6);
+            Ball(m, q + Norm(P(-q.x, -q.y - 1.5f, -0.4f)) * (0.3f * (1 - v) + 0.02f), r, r * 0.6f, r, belly, 0.6f, false, 0, 6);
         }
     }
 }
@@ -204,36 +226,94 @@ static void AngelWings(Mesh& m, P3 c, float open, float flap) {
 
 static void Demon(Mesh& m, P3 c, P3 handL, P3 handR, float t) {
     Mat material(MAT_SKIN);
-    const unsigned red = 0x8E1710, dark = 0x3A0A08, bone = 0xD8C8A0;
-    Ball(m, c + P(0, 0, 0.55f), 0.78f, 0.52f, 0.72f, red, 0.3f, false, 0.08f, 18);      // dada
-    Ball(m, c + P(0, 0, -0.3f), 0.45f, 0.38f, 0.7f, red, 0.3f, false, 0.08f);           // perut
-    P3 head = c + P(0, -0.15f, 1.55f);
-    Ball(m, head, 0.4f, 0.38f, 0.44f, 0xA81E12, 0.35f, false, 0.05f, 16);
-    Ball(m, head + P(0, -0.26f, -0.26f), 0.24f, 0.18f, 0.14f, dark, 0.2f);
-    for (int s = -1; s <= 1; s += 2) {
-        Ball(m, head + P(s * 0.16f, -0.36f, 0.07f), 0.085f, 0.05f, 0.05f, 0xFFE020, 0, true, 0, 8);
-        Tube(m, head + P(s * 0.07f, -0.34f, 0.2f), head + P(s * 0.2f, -0.4f, 0.19f), head + P(s * 0.34f, -0.3f, 0.26f), 0.06f, 0.03f, dark);
-        Tube(m, head + P(s * 0.25f, 0, 0.28f), head + P(s * 0.85f, 0, 0.45f), head + P(s * 0.6f, -0.1f, 1.15f), 0.16f, 0.01f, bone, 0.6f);
-        Tube(m, head + P(s * 0.1f, -0.4f, -0.2f), head + P(s * 0.1f, -0.43f, -0.27f), head + P(s * 0.1f, -0.41f, -0.36f), 0.035f, 0.005f, 0xF0EAD8, 0.6f, 4, 6);
-        P3 sh = c + P(s * 0.7f, 0, 0.9f), hand = s < 0 ? handL : handR, el = Mix(sh, hand, 0.5f) + P(s * 0.65f, -0.1f, -0.25f);
-        Ball(m, sh, 0.3f, 0.28f, 0.28f, red);
-        Tube(m, sh, Mix(sh, el, 0.5f) + P(s * 0.1f, 0, 0), el, 0.24f, 0.17f, red);
-        Tube(m, el, Mix(el, hand, 0.5f), hand, 0.19f, 0.11f, red);
-        Ball(m, hand, 0.17f, 0.14f, 0.17f, dark);
-        for (int f = -1; f <= 1; f++)
-            Tube(m, hand, hand + P(-s * 0.2f, -0.12f, f * 0.2f), hand + P(-s * 0.36f, 0, f * 0.14f), 0.07f, 0.006f, dark, 0.5f, 7, 6);
-        float flap = sinf(t * 4) * 0.3f;
-        P3 root = c + P(s * 0.3f, 0.4f, 0.9f), joint = c + P(s * 1.6f, 0.55f + flap * 0.3f, 2.1f + flap);
-        Tube(m, root, Mix(root, joint, 0.5f) + P(0, 0, 0.35f), joint, 0.13f, 0.08f, dark);
-        P3 tips[4] = { c + P(s * 3.1f, 0.6f + flap, 1.7f + flap), c + P(s * 2.7f, 0.6f, 0.4f + flap * 0.5f), c + P(s * 1.7f, 0.55f, -0.2f), c + P(s * 0.5f, 0.45f, -0.1f) };
-        for (int i = 0; i < 3; i++) Tube(m, joint, Mix(joint, tips[i], 0.5f) + P(0, 0, 0.2f), tips[i], 0.07f, 0.008f, dark);
-        for (int i = 0; i < 3; i++)
-            Surf(m, 6, 6, [&](float u, float v) {
-                P3 a = Mix(joint, tips[i], v), b = Mix(i == 2 ? root : joint, tips[i + 1], v), q = Mix(a, b, u);
-                return q + (joint - q) * (sinf(u * 3.14159f) * 0.22f * v * v) + P(0, sinf(u * 3.14159f) * 0.18f, 0);
-            }, Skin{ 0x6A100C, 0.25f }, 0.15f);
+    const unsigned hide = 0x3A1512, deep = 0x1C0A09, horn = 0x4A4038, claw = 0x151010, ember = 0xFF5A08, bone = 0xB8AC8C;
+    const float breathe = 1 + 0.04f * sinf(t * 5);
+    // inti membara di balik tulang rusuk
+    Ball(m, c + P(0, 0.02f, 0.62f), 0.26f, 0.18f, 0.36f, 0xC02800, 0, true, 0.25f, 12);
+    Tube(m, c + P(0, 0.22f, -0.45f), c + P(0, 0.42f, 0.5f), c + P(0, 0.12f, 1.28f), 0.14f, 0.12f, deep, 0.3f, 10, 8);    // tulang belakang
+    for (int i = 0; i < 6; i++) {                                              // duri punggung
+        P3 q = Bez(c + P(0, 0.22f, -0.45f), c + P(0, 0.42f, 0.5f), c + P(0, 0.12f, 1.28f), 0.2f + i * 0.14f);
+        Spike(m, q, q + P(0, 0.34f, 0.2f), 0.07f, horn, 0.6f);
     }
-    Tube(m, c + P(0.1f, 0.2f, -0.8f), c + P(1.5f, 0.3f, -1.7f), c + P(1.3f, -0.1f, -0.3f), 0.16f, 0.025f, red, 0.3f, 16);
+    for (int s = -1; s <= 1; s += 2) {
+        for (int i = 0; i < 5; i++) {                                          // rusuk
+            float z = 0.98f - i * 0.17f, w = (0.52f - i * i * 0.012f) * breathe;
+            Tube(m, c + P(s * 0.06f, 0.24f, z + 0.1f), c + P(s * w * 1.25f, -0.02f, z), c + P(s * 0.04f, -0.29f, z - 0.12f), 0.062f, 0.038f, hide, 0.45f, 9, 6);
+        }
+        Tube(m, c + P(s * 0.05f, -0.24f, 1.12f), c + P(s * 0.38f, -0.36f, 1.12f), c + P(s * 0.66f, -0.05f, 1.0f), 0.17f, 0.13f, hide, 0.35f, 7, 8);   // dada/bahu
+        Tube(m, c + P(s * 0.1f, 0.1f, 1.48f), c + P(s * 0.34f, 0.14f, 1.2f), c + P(s * 0.72f, 0.04f, 1.04f), 0.12f, 0.11f, deep, 0.3f, 7, 8);          // trapezius
+        Tube(m, c + P(s * 0.16f, -0.1f, 0.35f), c + P(s * 0.3f, -0.12f, -0.05f), c + P(s * 0.12f, -0.05f, -0.45f), 0.085f, 0.07f, hide, 0.35f, 6, 7);  // otot perut
+        // kaki bersendi terbalik
+        P3 hip = c + P(s * 0.22f, 0.05f, -0.5f), knee = hip + P(s * 0.3f, -0.55f, -0.55f), hock = knee + P(s * 0.05f, 0.55f, -0.45f), toe = hock + P(0, -0.2f, -0.65f);
+        Tube(m, hip, Mix(hip, knee, 0.4f) + P(s * 0.12f, -0.05f, 0), knee, 0.24f, 0.11f, hide, 0.3f, 8, 8);
+        Tube(m, knee, Mix(knee, hock, 0.5f) + P(0, 0.1f, 0), hock, 0.12f, 0.07f, deep, 0.3f, 6, 7);
+        Tube(m, hock, Mix(hock, toe, 0.5f), toe, 0.08f, 0.05f, deep, 0.3f, 5, 6);
+        for (int f = -1; f <= 1; f++) Spike(m, toe, toe + P(f * 0.14f, -0.28f, -0.12f), 0.05f, claw, 0.8f);
+        Glow(m, c + P(s * 0.52f, -0.28f, 1.08f), c + P(s * 0.25f, -0.4f, 0.9f), c + P(s * 0.06f, -0.32f, 0.72f), 0.018f, ember);
+    }
+    Tube(m, c + P(0, -0.2f, -0.35f), c + P(0, -0.05f, -0.55f), c + P(0, 0.15f, -0.6f), 0.2f, 0.2f, deep, 0.2f, 5, 9);     // panggul
+
+    // kepala tengkorak
+    P3 head = c + P(sinf(t * 2.3f) * 0.04f, -0.3f, 1.62f);
+    Tube(m, c + P(0, 0.05f, 1.2f), c + P(0, -0.02f, 1.5f), head + P(0, 0.06f, -0.02f), 0.17f, 0.13f, deep, 0.3f, 6, 8);
+    Ball(m, head + P(0, 0.05f, 0.08f), 0.23f, 0.27f, 0.24f, hide, 0.45f, false, 0.05f, 16);
+    Tube(m, head + P(0, -0.1f, 0.02f), head + P(0, -0.3f, -0.03f), head + P(0, -0.37f, -0.13f), 0.13f, 0.065f, hide, 0.4f, 5, 8);   // moncong
+    float jaw = 0.12f + 0.1f * fabsf(sinf(t * 3.4f));
+    for (int s = -1; s <= 1; s += 2) {
+        Tube(m, head + P(s * 0.01f, -0.3f, 0.08f), head + P(s * 0.16f, -0.3f, 0.09f), head + P(s * 0.27f, -0.1f, 0.2f), 0.058f, 0.035f, deep, 0.5f, 7, 6);   // alis menukik
+        Ball(m, head + P(s * 0.11f, -0.2f, 0.035f), 0.078f, 0.05f, 0.052f, 0x050000, 0, true, 0, 9);                           // rongga mata
+        Ball(m, head + P(s * 0.105f, -0.262f, 0.028f), 0.034f, 0.016f, 0.02f, 0xFFC020, 0, true, 0, 8);                        // pupil
+        Tube(m, head + P(s * 0.2f, -0.12f, -0.03f), head + P(s * 0.2f, -0.2f, -0.12f), head + P(s * 0.08f, -0.3f, -0.17f), 0.05f, 0.03f, hide, 0.4f, 5, 6);  // tulang pipi
+        Tube(m, head + P(s * 0.17f, 0.02f, -0.1f), head + P(s * 0.17f, -0.14f, -0.28f - jaw), head + P(s * 0.01f, -0.34f, -0.24f - jaw), 0.06f, 0.04f, deep, 0.3f, 7, 6);   // rahang bawah
+        for (int f = 0; f < 4; f++) {                                          // taring
+            float x = s * (0.02f + f * 0.036f), len = f == 2 ? 0.16f : 0.07f;
+            Spike(m, head + P(x, -0.36f + f * 0.025f, -0.15f), head + P(x, -0.37f + f * 0.025f, -0.15f - len), 0.018f, bone, 0.8f);
+            Spike(m, head + P(x, -0.33f + f * 0.03f, -0.26f - jaw), head + P(x, -0.34f + f * 0.03f, -0.26f - jaw + len * 0.8f), 0.016f, bone, 0.8f);
+        }
+        // tanduk melengkung berbuku-buku
+        P3 h0 = head + P(s * 0.15f, 0.06f, 0.24f), h1 = head + P(s * 0.72f, 0.22f, 0.5f), h2 = head + P(s * 0.66f, -0.3f, 1.02f);
+        Tube(m, h0, h1, h2, 0.125f, 0.008f, horn, 0.7f, 14, 8);
+        for (int i = 1; i < 7; i++) {
+            P3 q = Bez(h0, h1, h2, i * 0.11f);
+            Tube(m, q, Bez(h0, h1, h2, i * 0.11f + 0.012f), Bez(h0, h1, h2, i * 0.11f + 0.025f), 0.14f - i * 0.016f, 0.135f - i * 0.016f, deep, 0.5f, 2, 8);
+        }
+        Spike(m, head + P(s * 0.2f, 0.12f, 0.08f), head + P(s * 0.52f, 0.34f, 0.12f), 0.055f, horn, 0.6f);
+        // lengan panjang berotot kurus
+        P3 sh = c + P(s * 0.72f, 0.02f, 0.98f), hand = s < 0 ? handL : handR, el = Mix(sh, hand, 0.45f) + P(s * 0.75f, 0.05f, -0.2f);
+        Ball(m, sh, 0.21f, 0.2f, 0.22f, hide, 0.35f, false, 0.12f, 12);
+        Tube(m, sh, Mix(sh, el, 0.45f) + P(s * 0.14f, -0.05f, 0.06f), el, 0.13f, 0.075f, hide, 0.35f, 9, 8);
+        Tube(m, el, Mix(el, hand, 0.35f) + P(s * 0.1f, -0.08f, 0), hand, 0.14f, 0.06f, hide, 0.35f, 9, 8);
+        Spike(m, el, el + P(s * 0.34f, 0.18f, -0.1f), 0.075f, horn, 0.6f);
+        Glow(m, el + P(0, -0.1f, 0.02f), Mix(el, hand, 0.45f) + P(s * 0.08f, -0.21f, 0), hand + P(0, -0.08f, 0), 0.016f, ember);
+        Ball(m, hand, 0.1f, 0.09f, 0.11f, deep, 0.4f, false, 0.1f, 9);
+        for (int f = 0; f < 4; f++) {                                          // jari bercakar
+            P3 base = hand + P(-s * 0.04f, -0.03f, 0.12f - f * 0.08f), mid = base + P(-s * 0.2f, -0.13f, (1.5f - f) * 0.06f), tip = mid + P(-s * 0.14f, 0.06f, -0.03f);
+            Tube(m, base, Mix(base, mid, 0.5f) + P(0, -0.04f, 0), mid, 0.045f, 0.028f, deep, 0.4f, 4, 6);
+            Spike(m, mid, tip + P(-s * 0.08f, 0.1f, -0.06f), 0.032f, claw, 0.9f);
+        }
+        // sayap koyak
+        float flap = sinf(t * 4.2f) * 0.35f;
+        P3 root = c + P(s * 0.22f, 0.34f, 0.95f), elb = c + P(s * 1.25f, 0.55f, 2.0f + flap * 0.5f), wr = c + P(s * 2.2f, 0.62f + flap * 0.25f, 2.55f + flap);
+        Tube(m, root, Mix(root, elb, 0.5f) + P(0, 0, 0.3f), elb, 0.12f, 0.075f, deep, 0.3f, 8, 7);
+        Tube(m, elb, Mix(elb, wr, 0.5f) + P(0, 0, 0.2f), wr, 0.075f, 0.055f, deep, 0.3f, 7, 7);
+        Spike(m, wr, wr + P(s * 0.12f, -0.1f, 0.5f), 0.06f, horn, 0.8f);
+        P3 tips[5] = { c + P(s * 3.9f, 0.7f + flap, 2.0f + flap * 1.3f), c + P(s * 3.35f, 0.66f, 0.85f + flap), c + P(s * 2.45f, 0.6f, 0.1f + flap * 0.6f),
+                       c + P(s * 1.4f, 0.52f, -0.15f), c + P(s * 0.3f, 0.36f, -0.05f) };
+        for (int i = 0; i < 4; i++) Tube(m, wr, Mix(wr, tips[i], 0.5f) + P(0, 0, 0.28f), tips[i], 0.045f, 0.006f, deep, 0.3f, 8, 5);
+        for (int i = 0; i < 4; i++) {
+            size_t from = m.size();
+            Surf(m, g_detail < 0.99f ? 6 : 8, g_detail < 0.99f ? 6 : 8, [&](float u, float v) {
+                P3 a = Mix(wr, tips[i], v), b = Mix(i == 3 ? root : wr, tips[i + 1], v), q = Mix(a, b, u);
+                float hang = sinf(u * 3.14159f);
+                return q + (wr - q) * (hang * 0.34f * v * v * v) + P(0, hang * 0.16f, 0);
+            }, Skin{ 0x3E0E0C, 0.45f }, 0.12f);
+            for (size_t k = from + 9; k < m.size(); k++)                        // lubang robek
+                if (Hash((int)(k - from) / 3, i * 7 + 3) > 0.93f) { m[k] = m.back(); m.pop_back(); }
+        }
+    }
+    P3 t0 = c + P(0, 0.2f, -0.6f), t1 = c + P(1.7f, 0.5f, -1.8f), t2 = c + P(1.6f + sinf(t * 3) * 0.3f, -0.2f, -0.2f);
+    Tube(m, t0, t1, t2, 0.13f, 0.025f, hide, 0.3f, 16, 8);
+    Spike(m, t2, t2 + Norm(t2 - t1) * 0.35f, 0.09f, horn, 0.8f);
 }
 
 static void Ufo(Mesh& m, P3 c, float t) {
@@ -242,11 +322,11 @@ static void Ufo(Mesh& m, P3 c, float t) {
     Surf(m, 36, 6, [&](float u, float v) {
         int j = (int)(v * 6 + 0.5f); float a = u * 6.2831853f + t * 2;
         return c + P(cosf(a) * R[j], sinf(a) * R[j], Z[j]);
-    }, [](float u, float v) -> unsigned { int k = (int)(u * 36); return v > 0.4f && v < 0.6f ? 0x606878 : (k % 3 ? 0xAAB2C2 : 0x8A92A4); }, 0.9f);
+    }, [](float u, float v) -> unsigned { int k = (int)(u * 36); return v > 0.4f && v < 0.6f ? 0x606878 : (k % 3 ? 0x70788A : 0x4C5466); }, 0.9f);
     Surf(m, 22, 8, [&](float u, float v) {
         float a = u * 6.2831853f, b = v * 1.5707963f;
         return c + P(cosf(a) * cosf(b) * 0.65f, sinf(a) * cosf(b) * 0.65f, 0.43f + sinf(b) * 0.55f);
-    }, Solid{ 0x50D8E8 }, 1.0f);
+    }, Solid{ 0x2A7A90 }, 1.0f);
     for (int i = 0; i < 14; i++) {
         float a = i * 6.2831853f / 14 + t * 2;
         Ball(m, c + P(cosf(a) * 1.9f, sinf(a) * 1.9f, 0.05f), 0.11f, 0.11f, 0.11f,
@@ -272,24 +352,32 @@ static void Hammer(Mesh& m, P3 head, P3 pivot) {
             }, Skin{ rgb, 0.14f }, 0.8f);
         }
     };
-    Drum::Add(m, head, axis, 0.95f, 0.55f, 0x8890A0);
-    Drum::Add(m, head + axis * 0.95f, axis, 0.14f, 0.66f, 0xD8A830);
-    Drum::Add(m, head - axis * 0.95f, axis, 0.14f, 0.66f, 0xD8A830);
-    Drum::Add(m, head, axis, 0.2f, 0.6f, 0xD8A830);
+    Drum::Add(m, head, axis, 0.95f, 0.55f, 0x454B58);
+    Drum::Add(m, head + axis * 0.95f, axis, 0.14f, 0.66f, 0x8A6C2C);
+    Drum::Add(m, head - axis * 0.95f, axis, 0.14f, 0.66f, 0x8A6C2C);
+    Drum::Add(m, head, axis, 0.2f, 0.6f, 0x8A6C2C);
+    for (int k = -2; k <= 2; k++) {                                             // rune menyala
+        P3 q = head + axis * (k * 0.3f) + P(0, -0.56f, 0);
+        Glow(m, q + h * 0.22f, q + axis * 0.1f, q - h * 0.22f, 0.028f, 0x40C8FF);
+    }
 }
 
 static void Sword(Mesh& m, P3 tip) {
     Mat material(MAT_METAL);
-    static const float W[5] = { 0, 0.2f, 0.2f, 0.17f, 0.17f }, Z[5] = { 0, 0.45f, 1.2f, 2.1f, 2.2f };
-    Surf(m, 4, 4, [&](float u, float v) {
-        int j = (int)(v * 4 + 0.5f), i = (int)(u * 4 + 0.5f) % 4;
+    static const float W[6] = { 0, 0.17f, 0.24f, 0.15f, 0.22f, 0.13f }, Z[6] = { 0, 0.55f, 0.95f, 1.45f, 1.95f, 2.3f };
+    Surf(m, 4, 5, [&](float u, float v) {                                       // bilah bergerigi hitam
+        int j = (int)(v * 5 + 0.5f), i = (int)(u * 4 + 0.5f) % 4;
         static const float X[4] = { 1, 0, -1, 0 }, Y[4] = { 0, 1, 0, -1 };
-        return tip + P(X[i] * W[j] * 1.5f, Y[i] * W[j] * 0.4f, Z[j]);
-    }, Solid{ 0xD8E4F8 }, 1.0f);
-    Tube(m, tip + P(-0.75f, 0, 2.4f), tip + P(0, 0, 2.1f), tip + P(0.75f, 0, 2.4f), 0.11f, 0.11f, 0xD8A830, 0.8f, 12, 10);
-    Tube(m, tip + P(0, 0, 2.2f), tip + P(0, 0, 2.5f), tip + P(0, 0, 2.85f), 0.09f, 0.09f, 0x582818, 0.3f);
-    Ball(m, tip + P(0, 0, 2.98f), 0.17f, 0.17f, 0.17f, 0xD8A830, 0.9f);
-    Ball(m, tip + P(0, -0.13f, 2.18f), 0.1f, 0.08f, 0.1f, 0x40C0FF, 1.0f, true);
+        return tip + P(X[i] * W[j] * 1.4f, Y[i] * W[j] * 0.35f, Z[j]);
+    }, Solid{ 0x39404E }, 1.0f);
+    Glow(m, tip + P(0, -0.09f, 0.25f), tip + P(0, -0.11f, 1.2f), tip + P(0, -0.08f, 2.2f), 0.035f, 0xFF3020);
+    for (int s = -1; s <= 1; s += 2) {
+        Tube(m, tip + P(0, 0, 2.35f), tip + P(s * 0.6f, 0, 2.2f), tip + P(s * 0.95f, 0, 2.7f), 0.13f, 0.01f, 0x6A5830, 0.9f, 10, 8);
+        Spike(m, tip + P(s * 0.45f, 0, 2.3f), tip + P(s * 0.62f, 0, 1.9f), 0.07f, 0x2A2830, 0.9f);
+    }
+    Tube(m, tip + P(0, 0, 2.35f), tip + P(0, 0, 2.7f), tip + P(0, 0, 3.1f), 0.085f, 0.085f, 0x241410, 0.2f, 6, 8);
+    Ball(m, tip + P(0, 0, 3.22f), 0.15f, 0.13f, 0.17f, 0x6A5830, 0.9f);
+    Ball(m, tip + P(0, -0.14f, 2.33f), 0.09f, 0.06f, 0.09f, 0xFF2818, 0, true);
 }
 
 static void Crystal(Mesh& m, P3 base, P3 top, float r, unsigned rgb) {
@@ -390,9 +478,6 @@ static void Chain(Mesh& m, P3 a, P3 b, float sag, unsigned rgb) {
             return c + ring + (out * cosf(t2) + up * sinf(t2)) * 0.028f;
         }, Solid{ rgb }, 0.9f);
     }
-}
-static void Spike(Mesh& m, P3 base, P3 tip, float r, unsigned rgb, float gloss = 0.5f) {
-    Tube(m, base, Mix(base, tip, 0.5f), tip, r, 0.005f, rgb, gloss, 4, 6);
 }
 
 static void Tombstone(Mesh& m, float up) {
