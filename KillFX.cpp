@@ -31,12 +31,12 @@ static int g_testKey = VK_END, g_menuKey = VK_INSERT;
 static const int STYLES = 16;
 static std::vector<uint8_t> g_wav[SOUNDS][4];
 static const int SOUND_MAX = SOUNDS + 3;       // OFF, OTOMATIS, ACAK, daftar, FILE
-enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_QUAL, O_SKIN, O_GUN, O_VICTIM, O_N };
-static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1, 30, 100, 0, 1, 0, 0, 1 };
-static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0 };
-static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6, 2, 4, 1, 1 };
-static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1, 1, 1, 1, 1 };
-static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "AURA", "KUALITAS", "SKIN", "HOLO SENJATA", "KORBAN BERCAHAYA" };
+enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_QUAL, O_SKIN, O_GUN, O_VICTIM, O_BODY, O_N };
+static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 1, 1, 1, 1, 30, 100, 0, 1, 0, 0, 1, 1 };
+static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0 };
+static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6, 2, 4, 1, 1, 6 };
+static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1, 1, 1, 1, 1, 1 };
+static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "TEKS", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "AURA", "KUALITAS", "SKIN", "HOLO SENJATA", "KORBAN BERCAHAYA", "EFEK BADAN" };
 static const char* STYLE_NAME[STYLES + 1] = { "KRISTAL", "PETIR", "API NERAKA", "LUBANG HITAM", "SAYAP MALAIKAT", "KEMBANG API", "PEDANG LANGIT", "BADAI ES", "IBLIS LAVA", "UFO CULIK",
     "METEOR", "TORNADO", "PALU RAKSASA", "GURITA LAUT", "MATRIX", "KUBURAN", "ACAK" };
 static const char* SOUND_NAME[SOUND_MAX + 1] = { "OFF", "OTOMATIS", "ACAK", "KRISTAL", "PETIR", "API", "SEDOTAN VOID", "MALAIKAT",
@@ -168,7 +168,7 @@ static void PlayKillSound(int style, int level) {
     PlaySoundA((LPCSTR)&w[0], NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
-static float Life(int style) { return style >= 10 ? 3.0f : style == 8 ? 4.4f : style == 9 ? 4.2f : style == 3 ? 3.8f : 2.5f; }
+static float Life(int style) { return style == 4 || style == 13 ? 4.2f : style >= 10 ? 3.0f : style == 8 ? 4.4f : style == 9 ? 4.2f : style == 3 ? 3.8f : 2.5f; }
 
 static int PedByName(const char* name) {
     size_t n = strlen(name);
@@ -725,23 +725,57 @@ static void Rocks(float t, int n, float radius, float height, float size) {
 }
 
 // membangun model 3D untuk gaya efek; dipanggil tiap frame
+struct DemonAct { P3 body, victim, handL, handR; float grab, dive; };
+static DemonAct Demons(float t) {
+    DemonAct a;
+    float rise = Sat((t - 0.4f) / 0.8f), lift = Sat((t - 1.7f) / 0.6f);
+    a.grab = Sat((t - 1.1f) / 0.45f);
+    a.dive = Sat((t - 3.1f) / 0.9f);
+    float shake = t > 1.6f && t < 3.1f ? sinf(t * 9) * 0.3f : 0;
+    a.body = P(shake, 0.8f, -3.7f + rise * 3.8f + lift * 0.7f - a.dive * 5.0f);
+    P3 held = a.body + P(sinf(t * 13) * 0.08f, -0.75f, 0.6f), start = P(sinf(t * 24) * 0.04f, 0, sinf(t * 17) * 0.05f);
+    a.victim = Mix(start, held, a.grab);
+    a.handL = Mix(a.body + P(-1.7f, -0.5f, 0.5f + sinf(t * 4) * 0.2f), a.victim + P(-0.26f, -0.12f, 0.1f), a.grab);
+    a.handR = Mix(a.body + P(1.7f, -0.5f, 0.5f - sinf(t * 4) * 0.2f), a.victim + P(0.26f, -0.12f, -0.15f), a.grab);
+    return a;
+}
+struct AngelAct { P3 pos; float roll, pitch, flap; };
+static AngelAct Angels(float t) {
+    AngelAct a;
+    float k = t > 0.35f ? t - 0.35f : 0, r = 1.4f * Sat(k), ang = k * 2.6f, soar = t > 2.9f ? t - 2.9f : 0;
+    a.flap = sinf(t * 10) * 0.55f;
+    float z = t < 0.35f ? -t * 0.5f : 2.3f * Sat(k / 1.1f) * (2 - Sat(k / 1.1f)) - a.flap * 0.22f * Sat(k * 2);
+    a.pos = P(sinf(ang) * r, (1 - cosf(ang)) * r * 0.8f, z + 5.5f * soar * soar);
+    a.roll = cosf(ang) * 0.45f * Sat(k) * (1 - Sat(soar * 2));
+    a.pitch = -0.3f * Sat(k * 2) - 0.25f * Sat(soar * 2);
+    return a;
+}
+struct OctoAct { P3 victim; float rise, held; };
+static OctoAct Octos(float t) {
+    OctoAct a;
+    a.rise = Sat(t * 1.6f) * (1 - Sat((t - 3.7f) * 2));
+    a.held = Sat((t - 0.35f) * 2.5f);
+    float lift = Sat((t - 0.7f) / 0.6f), slam = Sat((t - 2.9f) / 0.25f), sink = Sat((t - 3.3f) / 0.7f);
+    float swing = t > 1.3f && t < 2.9f ? sinf((t - 1.3f) * 3.9f) : 0;
+    a.victim = P(swing * 1.5f, 0, lift * 1.9f - fabsf(swing) * 0.4f - slam * 2.2f - sink * 2.2f);
+    return a;
+}
+
 static float g_mGround, g_mAlpha;
 // hiasan tambahan tiap efek; koordinat relatif pusat korban, z tanah = -0.98
 static void Deco(int style, float t) {
     const float g = -0.98f, grow = Sat(t * 3);
     const unsigned steel = 0xA8ACB8, hot = 0xFF7018;
     switch (style) {
-    case 8: {                               // iblis: korban diikat empat rantai dari tepi lava
-        float drag = Sat((t - 2.7f) / 0.9f), z = 0.8f - drag * 2.5f;
-        if (drag < 1) {
-            P3 body = P(sinf(t * 5) * 0.2f, 0, z);
+    case 8: {                               // rantai selalu tersambung ke badan korban
+        DemonAct a = Demons(t);
+        if (a.dive < 0.8f)
             for (int i = 0; i < 4; i++) {
                 float sx = i % 2 ? 1.0f : -1.0f, sy = i < 2 ? 1.0f : -1.0f;
                 P3 anchor = P(sx * 1.8f, sy * 1.3f, g + 0.25f);
-                P3 end = body + P(sx * (i < 2 ? 0.4f : 0.15f), 0, i < 2 ? 0.6f : -0.55f);
-                Chain(g_mesh, anchor, Mix(anchor, end, grow), t < 2.4f ? 0.12f : 0, t < 1.8f ? 0x8A8078 : 0xD05018);
+                P3 end = a.victim + P(sx * 0.2f, 0, i < 2 ? 0.25f : -0.45f);
+                Chain(g_mesh, anchor, Mix(anchor, end, grow), 0.3f * (1 - a.grab), a.grab < 0.5f ? 0x8A8078 : 0xD05018);
             }
-        }
         for (int i = 0; i < 8; i++) {
             float a = i * 0.785f + 0.39f;
             Spike(g_mesh, P(cosf(a) * 2.6f, sinf(a) * 2.6f, g), P(cosf(a) * 2.9f, sinf(a) * 2.9f, g + 1.3f * Sat(t * 2 - i * 0.08f)), 0.17f, 0x2A1410);
@@ -883,26 +917,29 @@ static void Models(const Effect& e, float t) {
         if (t < 2.4f) Rocks(t * (1 + t * 0.4f), 9, 2.6f * (1 - t / 3), 2.6f, 0.16f);
         alpha = 1; ground = o.z - 30;
         break; }
-    case 4: {                               // sayap malaikat
-        float rise = t * 0.8f;
-        AngelWings(g_mesh, P(0, 0, rise), 0.25f + 0.75f * Sat(t * 2), sinf(t * 7) * 0.25f);
-        Tube(g_mesh, P(-0.4f, 0, 1.3f + rise), P(0, -0.55f, 1.3f + rise), P(0.4f, 0, 1.3f + rise), 0.05f, 0.05f, 0xFFD850, 1.0f, 14, 8);
-        Tube(g_mesh, P(-0.4f, 0, 1.3f + rise), P(0, 0.55f, 1.3f + rise), P(0.4f, 0, 1.3f + rise), 0.05f, 0.05f, 0xFFD850, 1.0f, 14, 8);
-        alpha = t < 1.9f ? 1 : Sat((2.5f - t) * 1.7f); ground = o.z - 30;
+    case 4: {                               // sayap menempel di punggung korban
+        AngelAct a = Angels(t);
+        P3 c = a.pos;
+        AngelWings(g_mesh, c + P(0, -0.14f, -0.05f), 0.35f + 0.65f * Sat(t * 3), a.flap);
+        for (size_t i = 0; i < g_mesh.size(); i++)          // ikut miring bersama badan
+            for (int k = 0; k < 3; k++) {
+                P3 q = g_mesh[i].p[k] - c;
+                g_mesh[i].p[k] = c + P(q.x * cosf(-a.roll) + q.z * sinf(-a.roll), q.y, q.z * cosf(-a.roll) - q.x * sinf(-a.roll));
+            }
+        Tube(g_mesh, c + P(-0.32f, 0, 1.12f), c + P(0, -0.45f, 1.12f), c + P(0.32f, 0, 1.12f), 0.035f, 0.035f, 0xFFD850, 1.0f, 14, 6);
+        Tube(g_mesh, c + P(-0.32f, 0, 1.12f), c + P(0, 0.45f, 1.12f), c + P(0.32f, 0, 1.12f), 0.035f, 0.035f, 0xFFD850, 1.0f, 14, 6);
+        alpha = Sat((4.2f - t) * 2); ground = o.z - 30;
         break; }
     case 6:                                 // pedang
         Sword(g_mesh, P(0, 0.15f, g - 0.2f + (t < 0.18f ? 7 * (1 - t / 0.18f) : 0)));
         alpha = t < 1.9f ? 1 : Sat((2.5f - t) * 1.7f);
         break;
-    case 8: {                               // iblis dan lava
-        float open = Sat(t * 2.5f) * Sat((4.4f - t) * 2), rise = Sat((t - 0.9f) / 1.0f), drag = Sat((t - 2.7f) / 0.9f);
+    case 8: {                               // iblis memegang korban
+        float open = Sat(t * 2.5f) * Sat((4.4f - t) * 2);
         LavaPool(g_mesh, 2.4f * open + 0.01f, t);
         Shift(0, 0, 0, g);
-        if (rise > 0 && t < 3.9f) {
-            P3 c = P(0, 1.1f, -3.6f + rise * 3.9f - drag * 3.8f);
-            float grab = Sat((t - 1.8f) / 0.65f), hz = 0.75f - drag * 2.3f;
-            Demon(g_mesh, c, Mix(c + P(-1.5f, -0.6f, 0.2f), P(-0.3f, 0.1f, hz), grab), Mix(c + P(1.5f, -0.6f, 0.2f), P(0.3f, 0.1f, hz), grab), t);
-        }
+        DemonAct a = Demons(t);
+        if (t > 0.4f && t < 4.1f) Demon(g_mesh, a.body, a.handL, a.handR, t);
         ground = o.z + g - 0.05f; alpha = Sat((4.4f - t) * 3);
         break; }
     case 9: {                               // UFO
@@ -928,14 +965,26 @@ static void Models(const Effect& e, float t) {
         Hammer(g_mesh, pivot + P(cosf(ang) * len, 0, sinf(ang) * len), pivot);
         ground = o.z - 30;
         break; }
-    case 13: {                              // gurita
-        float rise = Sat(t * 1.6f) * (1 - Sat((t - 2.2f) * 1.6f));
+    case 13: {                              // gurita melilit korban
+        OctoAct a = Octos(t);
         Water(g_mesh, 2.7f * Sat(t * 3) + 0.01f, t);
         Shift(0, 0, 0, g);
         size_t from = g_mesh.size();
-        Octopus(g_mesh, t, rise);
-        Shift(from, 0, 0, g - (1 - rise) * 1.2f);
-        ground = o.z + g - 0.05f;
+        Octopus(g_mesh, t, a.rise);
+        Shift(from, 0, 0, g - (1 - a.rise) * 1.2f);
+        if (a.held > 0 && a.victim.z > -2.3f) {             // tentakel pemegang + lilitan di badan
+            P3 v = a.victim, root = P(1.7f, 0.8f, g), wrap = v + P(0.34f, 0, -0.45f);
+            P3 end = Mix(root, wrap, a.held);
+            Tube(g_mesh, root, Mix(root, end, 0.5f) + P(0.9f, 0.3f, 0.6f), end, 0.27f, 0.11f, 0x9A2F6E, 0.6f, 18, 9);
+            if (a.held >= 1)
+                for (int i = 0; i < 26; i++) {
+                    float u = i / 26.0f, w = (i + 1) / 26.0f, r = 0.31f;
+                    P3 p0 = v + P(cosf(u * 15.7f) * r, sinf(u * 15.7f) * r, -0.45f + u * 0.8f);
+                    P3 p1 = v + P(cosf(w * 15.7f) * r, sinf(w * 15.7f) * r, -0.45f + w * 0.8f);
+                    Tube(g_mesh, p0, Mix(p0, p1, 0.5f), p1, 0.11f - u * 0.06f, 0.11f - w * 0.06f, 0xA83878, 0.6f, 2, 7);
+                }
+        }
+        ground = o.z + g - 0.05f; alpha = Sat((4.2f - t) * 2);
         break; }
     case 14:                                // matrix: blok data 3D
         for (int i = 0; i < 40; i++) {
@@ -969,7 +1018,8 @@ static void DrawModels(const Effect& e, float t) {
     static float age[6], ground[6], alpha[6];
     const int i = (int)(&e - g_fx);
     const DWORD now = GetTickCount();
-    if (now - built[i] >= 33 || e.age < age[i] || cache[i].empty()) {
+    const bool synced = e.style == 4 || e.style == 8 || e.style == 13;
+    if (synced || now - built[i] >= 33 || e.age < age[i] || cache[i].empty()) {
         Models(e, t);
         cache[i] = g_mesh;
         built[i] = now; ground[i] = g_mGround; alpha[i] = g_mAlpha;
@@ -1014,7 +1064,7 @@ static void Carry(Effect& e) {
     const float flat = -1.5708f;
     FaceCamera(o);
     float yaw = atan2f(-g_right.y, -g_right.x), pitch = 0, roll = 0;    // menghadap kamera
-    float z = 0, side = 0;
+    float z = 0, side = 0, deep = 0;
     const char* anim = "FALL_fall";
     bool gone = false;
     Vec3 p = o;
@@ -1040,9 +1090,12 @@ static void Carry(Effect& e) {
         pitch = -suck * 9; roll = suck * suck * 11; yaw += suck * 8;
         gone = suck >= 1;
         break; }
-    case 4:                                 // malaikat: melayang tenang
-        anim = "FALL_glide"; z = t * 0.8f; roll = sinf(t * 2.5f) * 0.12f; pitch = -0.15f; yaw += sinf(t * 1.5f) * 0.4f;
-        break;
+    case 4: {                               // malaikat: ambil ancang-ancang, terbang melingkar, melesat
+        AngelAct a = Angels(t);
+        side = a.pos.x; deep = a.pos.y; z = a.pos.z; roll = a.roll; pitch = a.pitch;
+        anim = t < 0.35f ? "cower" : "FALL_glide";
+        gone = t > 3.9f;
+        break; }
     case 5:                                 // kembang api: meluncur ke langit
         anim = "handsup"; z = 1.6f * t * t; yaw += t * 9; gone = t > 2.1f;
         break;
@@ -1053,12 +1106,12 @@ static void Carry(Effect& e) {
     case 7:                                 // es: membeku, sedikit terangkat
         anim = "handsup"; z = Sat(t * 1.5f) * 0.45f; side = t < 0.5f ? sinf(t * 60) * 0.04f : 0;
         break;
-    case 8: {                               // iblis: tergantung lalu diseret ke lava
-        float drag = Sat((t - 2.7f) / 0.9f);
-        z = 0.8f - drag * 2.5f;
-        if (t < 2.45f) { anim = "handsup"; side = sinf(t * 5) * 0.2f; roll = sinf(t * 5) * 0.22f; }
-        else { pitch = -0.3f - drag * 1.1f; side = sinf(t * 17) * 0.12f; roll = sinf(t * 14) * 0.35f; yaw += sinf(t * 11) * 0.6f; }
-        gone = drag >= 1;
+    case 8: {                               // iblis: meronta, direbut, diangkat, dibawa masuk lava
+        DemonAct a = Demons(t);
+        side = a.victim.x; deep = a.victim.y; z = a.victim.z;
+        anim = fmodf(t, 0.8f) < 0.4f ? "drown" : "FALL_fall";
+        roll = sinf(t * 15) * 0.35f; pitch = -0.25f * a.grab + sinf(t * 11) * 0.3f; yaw += sinf(t * 8) * 0.5f;
+        gone = a.dive >= 1;
         break; }
     case 9: {                               // UFO: terangkat berputar pelan
         float lift = Sat((t - 1.0f) / 1.9f);
@@ -1083,10 +1136,12 @@ static void Carry(Effect& e) {
         if (t < 0.45f) anim = "cower";
         else { pitch = flat; z = -0.88f; anim = "KO_shot_front"; }
         break;
-    case 13: {                              // gurita: dililit lalu ditarik tenggelam
-        float sink = Sat((t - 1.8f) * 1.3f);
-        anim = "drown"; z = 0.2f - sink * 2; side = sinf(t * 4) * 0.25f; roll = sinf(t * 6) * 0.35f; pitch = -0.25f - sink * 0.6f;
-        gone = sink >= 1;
+    case 13: {                              // gurita: dililit, diayun, dibanting, ditenggelamkan
+        OctoAct a = Octos(t);
+        side = a.victim.x; deep = a.victim.y; z = a.victim.z;
+        anim = a.held < 1 ? "cower" : (fmodf(t, 0.9f) < 0.45f ? "drown" : "FALL_fall");
+        roll = -a.victim.x * 0.6f + sinf(t * 14) * 0.2f; pitch = sinf(t * 9) * 0.35f; yaw += sinf(t * 7) * 0.4f;
+        gone = z < -2.3f;
         break; }
     case 14:                                // matrix: glitch lalu hilang
         anim = "handsup"; z = t * 0.35f; side = sinf(floorf(t * 14) * 9.7f) * 0.25f; yaw += floorf(t * 8) * 1.3f;
@@ -1097,7 +1152,7 @@ static void Carry(Effect& e) {
         gone = t > 2.3f;
         break;
     }
-    if (e.style != 3 && e.style != 11) p = At(o, side, z);
+    if (e.style != 3 && e.style != 11) { p = At(o, side, z); p.x -= g_right.y * deep; p.y += g_right.x * deep; }
     // samakan dengan skala model efek agar pas di tangan/tentakel
     float sc = g_opt[O_SIZE] / 100.0f * (1 + e.level * 0.08f);
     p = V(o.x + (p.x - o.x) * sc, o.y + (p.y - o.y) * sc, g.z + (p.z - g.z) * sc);
@@ -1414,6 +1469,86 @@ static void DrawAura() {
     AuraShape(g_opt[O_AURA], GetTickCount() % 100000 / 1000.0f, Tint(AURA_COL[g_opt[O_AURA]]), WorldDot);
 }
 
+// ---------------------------------------------------------------- efek badan karakter sendiri
+static const char* BODY_NAME[7] = { "MATI", "SAYAP CAHAYA", "BADAI API", "PETIR HIDUP", "SEGEL SIHIR", "ORBIT KRISTAL", "RAJA CAHAYA" };
+static bool BodyActive() { return g_opt[O_ON] && g_opt[O_BODY] && LocalPed(); }
+static void DrawBody() {
+    if (!BodyActive()) return;
+    uintptr_t me = LocalPed(), mat = Read<uintptr_t>(me + 0x14);
+    Vec3 p;
+    if (!mat || !Readable((void*)mat, 0x40) || !EntityPos(me, p)) return;
+    const Vec3 right = *(Vec3*)mat, fwd = *(Vec3*)(mat + 0x10), feet = V(p.x, p.y, p.z - 0.96f);
+    const float t = GetTickCount() % 100000 / 1000.0f;
+    float len = sqrtf(right.x * right.x + right.y * right.y);
+    if (len < 0.1f) return;
+    g_right = V(-right.x / len, -right.y / len, 0);          // +y model = punggung karakter
+    g_origin = p;
+    g_scale = 1;
+    g_mesh.clear();
+    const int kind = g_opt[O_BODY];
+    const DWORD base[7] = { 0, 0x40D8FF, 0xFF6810, 0x70A8FF, 0xC050FF, 0x50FFD0, 0xFFD040 };
+    const DWORD col = Tint(base[kind]);
+    Blend(true);
+    if (kind == 1) {
+        AngelWings(g_mesh, P(0, -0.12f, -0.05f), 0.72f, sinf(t * 3.2f) * 0.22f);
+        DrawMesh(p, p.z - 30, 0.82f);
+        for (int i = 0; i < 26; i++) {
+            float k = fmodf(t * 0.5f + i * 0.0385f, 1.0f), x = (i % 2 ? 1 : -1) * (0.3f + (i % 7) * 0.22f);
+            Sprite(V(p.x - right.x * x - fwd.x * 0.45f, p.y - right.y * x - fwd.y * 0.45f, p.z + 0.9f - k * 1.6f), 0.07f * (1 - k), Col(col, 1 - k), TX_STAR, t * 2 + i);
+        }
+    } else if (kind == 2) {
+        for (int i = 0; i < 46; i++) {
+            float k = fmodf(t * 0.9f + i * 0.0217f, 1.0f), a = i * 2.4f + t * 3 + k * 4;
+            Sprite(Around(feet, 0.55f - k * 0.2f, a, k * 2.1f), 0.24f * (1 - k), Col(k < 0.25f ? 0xFFE070 : col, (1 - k) * 0.8f), TX_SMOKE, a);
+        }
+        Ring(V(feet.x, feet.y, feet.z + 0.05f), 0.75f, 0.07f, Col(col, 0.8f));
+    } else if (kind == 3) {
+        int frame = (int)(t * 14);
+        for (int b = 0; b < 5; b++) {
+            Vec3 prev = Around(feet, 0.45f, b * 1.26f + frame, (b * 0.37f));
+            for (int i = 1; i <= 6; i++) {
+                Vec3 next = Around(feet, 0.3f + 0.25f * Noise(frame + i, b), b * 1.26f + frame + i * 0.5f, b * 0.37f + i * 0.2f);
+                float al = Noise(frame, b) > 0.35f ? 1.0f : 0;
+                Line3D(prev, next, 0.04f, Col(col, al));
+                Line3D(prev, next, 0.012f, Col(0xFFFFFF, al));
+                prev = next;
+            }
+        }
+    } else if (kind == 4) {
+        const Vec3 f = V(feet.x, feet.y, feet.z + 0.05f);
+        Ring(f, 1.15f, 0.045f, Col(col, 1));
+        Ring(f, 0.82f, 0.025f, Col(0xFFFFFF, 0.8f));
+        for (int i = 0; i < 5; i++)
+            Line3D(Around(f, 1.15f, t + i * TAU / 5, 0), Around(f, 1.15f, t + (i + 2) * TAU / 5, 0), 0.02f, Col(col, 0.85f));
+        for (int i = 0; i < 20; i++) {
+            float k = fmodf(t * 0.4f + i * 0.05f, 1.0f);
+            Sprite(Around(f, 1.0f, i * 2.4f - t, k * 1.7f), 0.06f, Col(col, 1 - k), TX_STAR, t + i);
+        }
+    } else if (kind == 5) {
+        for (int i = 0; i < 6; i++) {
+            float a = i * 1.047f + t * 1.6f;
+            P3 c = P(cosf(a) * 0.95f, sinf(a) * 0.95f, 0.1f + sinf(t * 2.5f + i * 2) * 0.35f);
+            Crystal(g_mesh, c + P(0, 0, -0.2f), c + P(0, 0, 0.26f), 0.1f, col);
+            Vec3 w = V(p.x + g_right.x * c.x - g_right.y * c.y, p.y + g_right.y * c.x + g_right.x * c.y, p.z + c.z);
+            Sprite(w, 0.22f, Col(col, 0.5f), TX_GLOW, 0);
+        }
+        DrawMesh(p, p.z - 30, 1);
+    } else {
+        Vec3 head = V(p.x, p.y, p.z + 1.05f);
+        Ring(head, 0.28f, 0.035f, Col(col, 1));
+        for (int i = 0; i < 8; i++) {
+            float a = i * TAU / 8 + t;
+            Line3D(Around(head, 0.28f, a, 0), Around(head, 0.34f, a, 0.22f + 0.05f * sinf(t * 5 + i)), 0.025f, Col(col, 0.9f));
+        }
+        Sprite(p, 1.25f, Col(col, 0.22f), TX_GLOW, 0);
+        for (int i = 0; i < 30; i++) {
+            float k = fmodf(t * 0.35f + i * 0.0333f, 1.0f);
+            Sprite(Around(feet, 0.35f + (i % 5) * 0.13f, i * 2.4f, k * 2.3f), 0.05f, Col(col, 1 - k), TX_STAR, t * 3 + i);
+        }
+    }
+    Blend(true);
+}
+
 // ---------------------------------------------------------------- menu (mouse)
 static float g_mx, g_my, g_u = 1;           // posisi kursor dan satuan ukuran
 static bool g_click, g_held;
@@ -1620,11 +1755,14 @@ static void DrawMenu(float sw, float sh, bool focus) {
             if (Button(AURA_NAME[i], lx, ly + i * u * 30, lw, u * 26, g_opt[O_AURA] == i)) g_opt[O_AURA] = i;
         Label("AKTIF SAAT MEMEGANG SENJATA", lx, ly + u * 222, u, Col(0x7888A8, 1));
     } else if (g_tab == 4) {
+        Label("EFEK BADAN", lx, ly, u, Col(0xFF8A40, 1));
+        Label("HOLOGRAM SKIN", lx + u * 147, ly, u, Col(0xFF8A40, 1));
+        for (int i = 0; i < 7; i++)
+            if (Button(BODY_NAME[i], lx, ly + u * 14 + i * u * 25, u * 143, u * 22, g_opt[O_BODY] == i)) g_opt[O_BODY] = i;
         for (int i = 0; i < 5; i++)
-            if (Button(SKIN_NAME[i], lx, ly + i * u * 30, lw, u * 26, g_opt[O_SKIN] == i)) g_opt[O_SKIN] = i;
-        Toggle("HOLOGRAM SENJATA", O_GUN, lx, ly + u * 164, lw);
-        Toggle("KORBAN BERCAHAYA", O_VICTIM, lx, ly + u * 190, lw);
-        Label("WARNA DAN KECERAHAN DI KANAN", lx, ly + u * 222, u, Col(0x7888A8, 1));
+            if (Button(SKIN_NAME[i], lx + u * 147, ly + u * 14 + i * u * 25, u * 143, u * 22, g_opt[O_SKIN] == i)) g_opt[O_SKIN] = i;
+        Toggle("HOLOGRAM SENJATA", O_GUN, lx, ly + u * 200, lw);
+        Toggle("KORBAN BERCAHAYA", O_VICTIM, lx, ly + u * 226, lw);
     } else if (g_tab == 3) {
         for (int i = 0; i < EMOTES; i++)
             if (Button(EMOTE[i].title, lx, ly + i * u * 27, lw, u * 24, g_emote == i)) { ShowMenu(false); StartEmote(i); return; }
@@ -1799,6 +1937,7 @@ static void DrawEffects() {
     for (int i = 0; i < 6; i++) if (g_fx[i].on) DrawWorld(g_fx[i], FxColor(g_fx[i]));
     Blend(true);
     DrawAura();
+    DrawBody();
     Flush();
 }
 // dipanggil setelah game menggambar dunia: depth buffer asli membuat orang dan tembok menutupi efek
@@ -1808,7 +1947,7 @@ static void RenderWorld() {
     bool any = false;
     for (int i = 0; i < 6; i++) any = any || g_fx[i].on;
     float sh = (float)Read<int>(0xC17048);
-    if ((!any && !AuraReady() && !SkinActive()) || sh <= 0 || !MakeTextures(dev)) return;
+    if ((!any && !AuraReady() && !SkinActive() && !BodyActive()) || sh <= 0 || !MakeTextures(dev)) return;
     uintptr_t cam = Read<uintptr_t>(0xC1703C);          // Scene.m_pRwCamera
     float n = Read<float>(cam + 0x80), f = Read<float>(cam + 0x84);
     if (n > 0.01f && n < 10 && f > n + 10) { g_near = n; g_far = f; }
