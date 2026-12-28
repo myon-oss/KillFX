@@ -408,52 +408,57 @@ static unsigned Ramp(unsigned a, unsigned b, float t) {
     for (int s = 0; s <= 16; s += 8) o |= (unsigned)(((a >> s) & 255) + ((float)((b >> s) & 255) - ((a >> s) & 255)) * t) << s;
     return o;
 }
-// piringan cairan dengan warna per titik
-template <class F>
-static void Disk(Mesh& m, float r, int na, int nr, F vert) {
-    na = (int)(na * (0.4f + 0.6f * g_detail)); nr = (int)(nr * (0.4f + 0.6f * g_detail));
-    static std::vector<P3> p; static std::vector<unsigned> c;
-    p.resize((na + 1) * (nr + 1)); c.resize(p.size());
-    for (int j = 0; j <= nr; j++)
-        for (int i = 0; i <= na; i++) {
-            float a = i * 6.2831853f / na, d = (float)j / nr;
-            p[j * (na + 1) + i] = vert(a, d, r, c[j * (na + 1) + i]);
-        }
-    for (int j = 0; j < nr; j++)
-        for (int i = 0; i < na; i++) {
-            int a = j * (na + 1) + i, b = a + 1, d = a + na + 1, e = d + 1;
-            MTri t1 = { { p[a], p[b], p[d] }, { c[a], c[b], c[d] } }, t2 = { { p[b], p[e], p[d] }, { c[b], c[e], c[d] } };
-            m.push_back(t1); m.push_back(t2);
-        }
+// retakan bumi: jurang gelap, celah menyala berdenyut, dan lempengan batu terangkat
+static void Quad3(Mesh& m, P3 a, P3 b, P3 c, P3 d, unsigned ca, unsigned cb) {
+    MTri x = { { a, b, c }, { ca, ca, cb } }, y = { { b, d, c }, { ca, cb, cb } };
+    m.push_back(x); m.push_back(y);
 }
-// air berpusar: buih spiral, kilau matahari, tepi memudar
-static void Water(Mesh& m, float r, float t) {
-    Disk(m, r, 48, 14, [t](float a, float d, float r, unsigned& col) {
-        float swirl = a * 3 + d * 9 - t * 5;
-        float wave = sinf(swirl) * 0.055f * d + sinf(d * 17 - t * 8) * 0.025f;
-        unsigned rgb = Ramp(0x021428, 0x1C9CC8, d * 0.9f + sinf(swirl) * 0.25f);
-        float foam = sinf(swirl + sinf(a * 5 + t * 2) * 0.6f); foam = foam > 0.55f ? (foam - 0.55f) * 2.2f : 0;
-        rgb = Ramp(rgb, 0xD8F8FF, foam * d + (d > 0.88f ? (d - 0.88f) * 7 : 0));
-        float spark = VNoise(cosf(a) * d * 9 + t * 1.7f, sinf(a) * d * 9 - t);
-        if (spark > 0.78f) rgb = Ramp(rgb, 0xFFFFFF, (spark - 0.78f) * 4.5f);
-        float alpha = d > 0.9f ? (1 - d) * 9 : 0.94f;
-        col = ((unsigned)(alpha * 255) << 24) | rgb;
-        return P(cosf(a) * d * r, sinf(a) * d * r, 0.09f + wave - (1 - d) * (1 - d) * 0.05f);
-    });
-}
-static void LavaPool(Mesh& m, float r, float t) {
-    Disk(m, r, 44, 12, [t](float a, float d, float r, unsigned& col) {
-        float x = cosf(a) * d * 4, y = sinf(a) * d * 4;
-        float n = VNoise(x + t * 0.5f, y - t * 0.35f) * 0.65f + VNoise(x * 2.3f - t * 0.8f, y * 2.3f) * 0.35f;
-        unsigned rgb = n < 0.45f ? Ramp(0x3A0600, 0xC02800, (n - 0.2f) * 4) : n < 0.62f ? Ramp(0xC02800, 0xFF8A00, (n - 0.45f) * 6)
-                                                                                 : Ramp(0xFF8A00, 0xFFF4A0, (n - 0.62f) * 5);
-        col = 0xFF000000u | rgb;
-        return P(cosf(a) * d * r, sinf(a) * d * r, 0.07f + (n - 0.5f) * 0.14f);
-    });
+static void Rift(Mesh& m, float r, float open, float t, unsigned glow) {
+    const unsigned dark = 0xFF07040A, rim = 0xFF000000u | glow;
+    const int arms = 9;
+    for (int a = 0; a < arms; a++) {
+        const float base = a * 6.2831853f / arms + (Hash(a, 2) - 0.5f) * 0.4f, reach = r * (0.7f + Hash(a, 5) * 0.6f) * open;
+        P3 prev = P(cosf(base), sinf(base), 0) * (r * 0.4f * open);      // mulai dari tepi jurang
+        float pw = 0.3f * open;
+        for (int i = 1; i <= 7; i++) {
+            const float u = i / 7.0f, ang = base + (Hash(a, i * 13) - 0.5f) * 0.55f, w = 0.3f * open * (1 - u);
+            const float far_ = r * 0.4f * open + reach * 0.75f * u;
+            const P3 q = P(cosf(ang) * far_, sinf(ang) * far_, 0);
+            const P3 s = Norm(P(-(q.y - prev.y), q.x - prev.x, 0));
+            const float pulse = 0.55f + 0.45f * sinf(t * 6 - u * 7 + a);
+            const unsigned hot = 0xFF000000u | (Skin{ glow, 0 }(0, 0) & (pulse > 0.55f ? 0xFFFFFF : 0xBFBFBF));
+            const P3 up1 = P(0, 0, 0.03f), up2 = P(0, 0, 0.05f), up3 = P(0, 0, 0.07f);
+            Quad3(m, prev + s * (pw * 1.5f + 0.03f) + up1, q + s * (w * 1.5f + 0.02f) + up1, prev - s * (pw * 1.5f + 0.03f) + up1, q - s * (w * 1.5f + 0.02f) + up1, hot, hot);
+            Quad3(m, prev + s * pw + up2, q + s * w + up2, prev - s * pw + up2, q - s * w + up2, dark, dark);
+            Quad3(m, prev + s * (pw * 0.22f) + up3, q + s * (w * 0.22f) + up3, prev - s * (pw * 0.22f) + up3, q - s * (w * 0.22f) + up3, hot, 0xFFFFFFFF & rim);
+            if (i == 4) {                               // cabang kecil
+                const P3 e = q + P(cosf(ang + 1.0f), sinf(ang + 1.0f), 0) * (reach * 0.22f);
+                const P3 bs = Norm(P(-(e.y - q.y), e.x - q.x, 0)) * (w * 0.6f);
+                MTri br = { { q + bs + up2, q - bs + up2, e + up2 }, { rim, rim, dark } };
+                m.push_back(br);
+            }
+            prev = q; pw = w;
+        }
+    }
+    for (int i = 0; i < 12; i++) {                          // mulut jurang
+        const float a = i * 0.5236f, b = a + 0.5236f, ra = r * 0.42f * open * (0.75f + Hash(i, 9) * 0.45f), rb = r * 0.42f * open * (0.75f + Hash((i + 1) % 12, 9) * 0.45f);
+        const P3 p = P(cosf(a) * ra, sinf(a) * ra, 0.085f), q = P(cosf(b) * rb, sinf(b) * rb, 0.085f);
+        MTri hole = { { P(0, 0, 0.085f), p, q }, { dark, dark, dark } };
+        m.push_back(hole);
+        Quad3(m, p, q, p * 1.16f + P(0, 0, -0.01f), q * 1.16f + P(0, 0, -0.01f), rim, 0x00000000u | glow);
+    }
     Mat material(MAT_ROCK);
-    for (int i = 0; i < 14; i++) {
-        float a = i * 6.2831853f / 14;
-        Ball(m, P(cosf(a) * r, sinf(a) * r, 0.05f), 0.32f, 0.32f, 0.18f + Hash(i, 3) * 0.25f, 0x3A2620, 0.1f, false, 0.7f, 8);
+    for (int i = 0; i < 11; i++) {                          // lempengan batu mencuat miring
+        const float a = i * 0.5712f + 0.25f, d = r * (0.55f + (i % 3) * 0.09f) * open, h = (0.12f + Hash(i, 4) * 0.3f) * open;
+        const P3 c = P(cosf(a) * d, sinf(a) * d, 0), o = P(cosf(a), sinf(a), 0), s = P(-sinf(a), cosf(a), 0);
+        const float w = 0.14f + Hash(i, 6) * 0.16f;
+        const P3 v0 = c - s * w, v1 = c + s * w, v2 = c - s * (w * 0.6f) - o * 0.22f + P(0, 0, h), v3 = c + s * (w * 0.7f) - o * 0.18f + P(0, 0, h * 0.75f);
+        const P3 back = c + o * 0.2f;
+        const unsigned top = Shade(Norm(Cross(v1 - v0, v2 - v0)), 0x5A4C48, 0.1f, false, 1), side = Shade(o, 0x2C2224, 0.05f, false, 1);
+        Quad3(m, v0, v1, v2, v3, side, rim);
+        Quad3(m, v2, v3, back - s * (w * 0.5f), back + s * (w * 0.5f), top, top);
+        MTri l = { { v0, v2, back - s * (w * 0.5f) }, { side, top, side } }, rr = { { v1, back + s * (w * 0.5f), v3 }, { side, side, top } };
+        m.push_back(l); m.push_back(rr);
     }
 }
 // rantai: mata rantai berbentuk cincin, selang-seling tegak dan datar

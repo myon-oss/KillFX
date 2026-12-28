@@ -14,18 +14,12 @@
 #include "anim.h"
 #include "shatter.h"
 #include "skins.h"
+#include "gunart.h"
 
 struct Vec3 { float x, y, z; };
 static Vec3 V(float x, float y, float z) { Vec3 v = { x, y, z }; return v; }
 
 // ---------------------------------------------------------------- memori
-static float NowSec() {                     // jam presisi tinggi: gerak partikel tidak tersendat
-    static LARGE_INTEGER freq, start;
-    LARGE_INTEGER now;
-    if (!freq.QuadPart) { QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&start); }
-    QueryPerformanceCounter(&now);
-    return (float)fmod((double)(now.QuadPart - start.QuadPart) / (double)freq.QuadPart, 3600.0);
-}
 static bool Readable(const void* p, size_t len) {
     static const char* lo[16];
     static const char* hi[16];
@@ -57,12 +51,12 @@ static int g_testKey = VK_END, g_menuKey = VK_INSERT;
 static const int STYLES = 16;
 static std::vector<uint8_t> g_wav[SOUNDS][4];
 static const int SOUND_MAX = SOUNDS + 3;       // OFF, OTOMATIS, ACAK, daftar, FILE
-enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_QUAL, O_SKIN, O_GUN, O_VICTIM, O_BODY, O_CLEAN, O_WSKIN, O_SHAKE, O_SHOT, O_HIDE, O_SHAKEPWR, O_FUNNY, O_MSCALE, O_MX, O_MY, O_N };
-static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 0, 1, 1, 1, 30, 100, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 100, 1, 90, 40, 500 };
-static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 60, 0, 0 };
-static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6, 2, 4, 1, 1, 6, 1, 6, 1, 1, 1, 200, 1, 130, 1000, 1000 };
-static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 10, 1, 10, 1, 1 };
-static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "JUDUL KILL", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "WARNA TEMBAKAN", "KUALITAS", "SKIN", "HOLOGRAM GUN", "KORBAN BERCAHAYA", "EFEK BADAN", "MODE ELEGAN", "SKIN SENJATA", "GETAR LAYAR", "EFEK TEMBAKAN", "SEMBUNYIKAN MAYAT", "KEKUATAN GETAR", "SUARA KOCAK", "UKURAN MENU", "MENU X", "MENU Y" };
+enum { O_ON, O_STYLE, O_COLOR, O_SIZE, O_TIME, O_COUNT, O_SOUND, O_VOL, O_FLASH, O_TEXT, O_FAST, O_REAL, O_CLONE, O_HUE, O_BRIGHT, O_AURA, O_QUAL, O_SKIN, O_GUN, O_VICTIM, O_BODY, O_CLEAN, O_WSKIN, O_SHAKE, O_SHOT, O_HIDE, O_SHAKEPWR, O_FUNNY, O_N };
+static int g_opt[O_N] = { 1, STYLES, 0, 100, 100, 100, 1, 80, 1, 0, 1, 1, 1, 30, 100, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 100, 1 };
+static const int OPT_MIN[O_N] = { 0, 0, 0, 50, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0 };
+static const int OPT_MAX[O_N] = { 1, STYLES, 2, 200, 200, 200, SOUND_MAX, 100, 1, 1, 1, 1, 1, 359, 150, 6, 2, 4, 1, 1, 6, 1, 6, 1, 1, 1, 200, 1 };
+static const int OPT_STEP[O_N] = { 1, 1, 1, 10, 10, 10, 1, 10, 1, 1, 1, 1, 1, 10, 10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 10, 1 };
+static const char* OPT_NAME[O_N] = { "PLUGIN", "EFEK", "WARNA", "UKURAN", "DURASI", "PARTIKEL", "SUARA", "VOLUME", "KILATAN", "JUDUL KILL", "DETEKSI CEPAT", "EFEK ASLI GTA", "DUPLIKAT KORBAN", "HUE", "KECERAHAN", "WARNA TEMBAKAN", "KUALITAS", "SKIN", "HOLOGRAM GUN", "KORBAN BERCAHAYA", "EFEK BADAN", "MODE ELEGAN", "SKIN SENJATA", "GETAR LAYAR", "HIASAN 3D", "SEMBUNYIKAN MAYAT", "KEKUATAN GETAR", "SUARA KOCAK" };
 static const char* STYLE_NAME[STYLES + 1] = { "KRISTAL", "PETIR", "API NERAKA", "LUBANG HITAM", "SAYAP MALAIKAT", "KEMBANG API", "PEDANG LANGIT", "BADAI ES", "IBLIS JURANG", "UFO CULIK",
     "METEOR", "TORNADO", "PALU RAKSASA", "GURITA JURANG", "MATRIX", "KUBURAN", "ACAK" };
 static const char* SOUND_NAME[SOUND_MAX + 1] = { "OFF", "OTOMATIS", "ACAK", "KRISTAL", "PETIR", "API", "SEDOTAN VOID", "MALAIKAT",
@@ -124,7 +118,17 @@ static bool EntityPos(uintptr_t e, Vec3& out) {
 }
 
 typedef bool(__cdecl* CalcScreen_t)(const Vec3&, Vec3*, float*, float*, bool, bool);
+static bool g_pvOn;                         // true: proyeksi diarahkan ke panel pratinjau menu
+static float g_pvX, g_pvY, g_pvUnit;
 static bool Project(const Vec3& world, Vec3& scr, float& ppu) {
+    if (g_pvOn) {
+        const float depth = 12 + world.y, f = 12 / (depth > 1 ? depth : 1);
+        scr.x = g_pvX + world.x * g_pvUnit * f;
+        scr.y = g_pvY - (world.z + world.y * 0.24f) * g_pvUnit * f;
+        scr.z = depth;
+        ppu = g_pvUnit * f;
+        return depth > 2;
+    }
     float w = 0, h = 0;
     if (!((CalcScreen_t)0x70CE30)(world, &scr, &w, &h, false, false) || scr.z < 0.5f) return false;
     ppu = w;                                // piksel per satu meter di kedalaman ini
@@ -194,10 +198,7 @@ static void PlayKillSound(int style, int level) {
     PlaySoundA((LPCSTR)&w[0], NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
-static float Life(int style) {
-    static const float LIFE[16] = { 3.9f, 3.2f, 3.2f, 3.8f, 4.3f, 3.8f, 2.5f, 3.9f, 4.4f, 4.3f, 3.4f, 3.0f, 3.4f, 4.2f, 3.2f, 3.6f };
-    return LIFE[style & 15];
-}
+static float Life(int style) { return style == 0 || style == 7 || style == 4 || style == 12 || style == 13 ? 4.2f : style >= 10 ? 3.0f : style == 8 ? 4.4f : style == 9 ? 4.2f : style == 3 ? 3.8f : 2.5f; }
 
 static int PedByName(const char* name) {
     size_t n = strlen(name);
@@ -1095,7 +1096,6 @@ static void Deco(int style, float t) {
     }
 }
 
-static void GraveHands(Mesh& m, float t);
 static void Models(const Effect& e, float t) {
     const Vec3 o = e.pos;
     const float g = -0.98f, fade = t < 2.6f ? 1 : Sat((Life(e.style) - t) * 2.5f);
@@ -1220,12 +1220,132 @@ static void Models(const Effect& e, float t) {
     default: break;
     }
     if (!g_opt[O_CLEAN] || e.style == 8) Deco(e.style, t);
-    if (e.style == 15) GraveHands(g_mesh, t);
     g_mGround = ground;
     g_mAlpha = alpha;
 }
 // model dibangun ulang maksimal 30x per detik supaya FPS tidak turun
+struct Move { Vec3 p; float yaw, pitch, roll; const char* anim; bool gone; };
+static Move MoveOf(int style, float t, const Vec3& o) {
+    const Vec3 g = V(o.x, o.y, o.z - 0.98f);
+    const float flat = -1.5708f;
+    float yaw = atan2f(-g_right.y, -g_right.x), pitch = 0, roll = 0;    // menghadap kamera
+    float z = 0, side = 0, deep = 0;
+    const char* anim = "kx_whirl";
+    bool gone = false;
+    Vec3 p = o;
+
+    switch (style) {
+    case 0:                                 // kristal: berdiri, dibekukan, lalu pecah
+        anim = "kx_shock"; gone = t >= BREAK_AT;
+        break;
+    case 1:                                 // petir: kejang
+        anim = "kx_shock";
+        if (t < 1.2f) { side = sinf(t * 23) * 0.025f; z = 0.35f * anim::ease(t * 5) + sinf(t * 17) * 0.02f; }
+        else { const float k = Sat((t - 1.2f) * 4); z = 0.35f - 1.18f * k * k; pitch = flat * k * k; anim = "KO_shot_front"; }
+        break;
+    case 2:                                 // api: meronta berputar lalu roboh
+        if (t < 1.6f) { anim = "kx_held"; yaw += sinf(t * 5) * 1.2f; side = sinf(t * 4) * 0.25f; }
+        else { const float k = Sat((t - 1.9f) * 2); z = -0.8f * k; pitch = flat * k; anim = "KO_shot_front"; }
+        break;
+    case 3: {                               // lubang hitam: tersedot berputar
+        float suck = Sat((t - 0.5f) / 1.8f);
+        p = Around(V(o.x, o.y, o.z + 1.4f), 1.6f * (1 - suck), t * 2 + suck * suck * 14, -1.4f * (1 - suck));
+        pitch = -suck * 9; roll = suck * suck * 11; yaw += suck * 8;
+        gone = suck >= 1;
+        break; }
+    case 4: {                               // malaikat: ambil ancang-ancang, terbang melingkar, melesat
+        AngelAct a = Angels(t);
+        side = a.pos.x; deep = a.pos.y; z = a.pos.z; roll = a.roll; pitch = a.pitch;
+        anim = t < 0.35f ? "cower" : "kx_fly";
+        gone = t > 3.9f;
+        break; }
+    case 5:                                 // kembang api: meluncur ke langit
+        anim = "kx_shock"; z = 1.6f * t * t; yaw += t * 9; gone = t > 2.1f;
+        break;
+    case 6:                                 // pedang: terhempas telentang
+        if (t < 0.18f) anim = "kx_shock";
+        else { float k = Sat((t - 0.18f) * 4); pitch = flat * k; z = -0.83f * k; anim = "KO_shot_front"; }
+        break;
+    case 7:                                 // es: ditusuk, kesakitan, lalu pecah
+        anim = "kx_shock"; gone = t >= BREAK_AT;
+        break;
+    case 8: {                               // iblis: meronta, direbut, diangkat, dibawa masuk lava
+        DemonAct a = Demons(t);
+        side = a.victim.x; deep = a.victim.y; z = a.victim.z;
+        anim = a.grab < 0.5f ? "kx_demon" : "kx_held";
+        roll = sinf(t * 7) * 0.12f; pitch = -0.2f * a.grab; yaw += sinf(t * 5) * 0.2f;
+        gone = a.dive >= 1;
+        break; }
+    case 9: {                               // UFO: lemas terangkat berputar pelan
+        float lift = Sat((t - 1.0f) / 1.9f);
+        anim = "kx_limp"; z = lift * 4; yaw += lift * 5; roll = sinf(t * 2) * 0.2f * lift;
+        gone = lift >= 1;
+        break; }
+    case 10:                                // meteor: terpental jauh
+        if (t < 0.6f) anim = "kx_shock";
+        else {
+            const float u = t - 0.6f < 1.14f ? t - 0.6f : 1.14f, spin = anim::ease(u / 1.14f);
+            side = u * 3.5f; z = 5 * u - 4.9f * u * u;
+            roll = 6.2832f * spin; pitch = -7.854f * spin;
+            if (u >= 1.14f) { z = -0.7f - 0.13f * Sat((t - 1.74f) * 8); anim = "KO_shot_front"; }
+        }
+        break;
+    case 11:                                // tornado: diputar naik
+        p = Around(V(g.x, g.y, g.z + 1 + t), 0.9f, t * 7, 0);
+        yaw += t * 12; roll = 1.1f; pitch = sinf(t * 5) * 0.8f;
+        break;
+    case 12:                                // palu: goyah, berlutut, lalu rata dengan tanah
+        anim = "cower";
+        if (t >= 2.32f) { const float u = anim::ease((t - 2.32f) * 9); pitch = flat * u; z = -0.88f * u; anim = "KO_shot_front"; }
+        else if (t >= 1.35f) side = sinf((t - 1.35f) * 28) * 0.045f * Sat((1.75f - t) * 3);
+        else if (t >= 0.55f) side = sinf((t - 0.55f) * 28) * 0.035f * Sat((0.95f - t) * 3);
+        break;
+    case 13: {                              // gurita: dililit, diayun, dibanting, ditenggelamkan
+        OctoAct a = Octos(t);
+        side = a.victim.x; deep = a.victim.y; z = a.victim.z;
+        anim = a.held < 1 ? "kx_demon" : "kx_octo";
+        roll = -a.victim.x * 0.5f; pitch = sinf(t * 5) * 0.15f; yaw += sinf(t * 4) * 0.25f;
+        gone = z < -2.3f;
+        break; }
+    case 14:                                // matrix: glitch lalu hilang
+        anim = "kx_shock"; z = t * 0.35f; side = sinf(t * 4) * 0.1f; yaw += t * 3;
+        gone = t > 1.9f;
+        break;
+    default:                                // kuburan: roboh lalu tenggelam ke makam
+        pitch = flat * Sat(t * 3); z = -0.83f * Sat(t * 3) - Sat((t - 1.0f) * 0.8f) * 1.2f; anim = "KO_shot_front";
+        gone = t > 2.3f;
+        break;
+    }
+    if (style != 3 && style != 11) { p = At(o, side, z); p.x -= g_right.y * deep; p.y += g_right.x * deep; }
+    Move m = { p, yaw, pitch, roll, anim, gone };
+    return m;
+}
+static Vec3 Turn(Vec3 v, float yaw, float pitch, float roll);
+// manekin korban untuk pratinjau: pose dan lintasannya sama dengan di game
+static void PreviewVictim(int style, float t) {
+    const Vec3 o = V(0, 0, 0);
+    const Move m = MoveOf(style, t, o);
+    if (m.gone) return;
+    BodySeg s[SEGS];
+    BodyShape(style, t, s);
+    auto place = [&](P3 q) { const Vec3 w = Turn(V(-q.x, -q.y, q.z), m.yaw, m.pitch, m.roll); return P(w.x + m.p.x, w.y + m.p.y, w.z + m.p.z); };
+    const float detail = g_detail;
+    g_detail = 0.6f;
+    for (int i = 0; i < SEGS; i++) {
+        const P3 a = place(s[i].a), b = place(s[i].b);
+        Tube(g_mesh, a, Mix(a, b, 0.5f), b, s[i].r, s[i].r * 0.85f, i < 3 ? 0x8A94B0 : 0x767F9C, 0.45f, 5, 9);
+    }
+    const P3 head = place(s[2].b);
+    Ball(g_mesh, head, 0.12f, 0.12f, 0.13f, 0xC8A088, 0.3f, false, 0, 10);
+    g_detail = detail;
+}
 static void DrawModels(const Effect& e, float t) {
+    if (g_pvOn) {                           // pratinjau: tanpa cache, ditambah manekin korban
+        Models(e, t);
+        PreviewVictim(e.style, t);
+        DrawMesh(e.pos, g_mGround, g_mAlpha);
+        return;
+    }
     static Mesh cache[6];
     static DWORD built[6];
     static float age[6], ground[6], alpha[6];
@@ -1345,116 +1465,16 @@ static void Carry(Effect& e) {
     if (!CloneAlive(e)) return;
     const float t = e.age * 100.0f / g_opt[O_TIME];
     const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.98f), hidden = V(o.x, o.y, o.z - 25);
-    const float flat = -1.5708f;
     g_right = e.right;
-    float yaw = atan2f(-g_right.y, -g_right.x), pitch = 0, roll = 0;    // menghadap kamera
-    float z = 0, side = 0, deep = 0;
-    const char* anim = "kx_whirl";
-    bool gone = false;
-    Vec3 p = o;
-
-    switch (e.style) {
-    case 0:                                 // kristal: berdiri, dibekukan, lalu pecah
-        anim = "kx_shock"; gone = t >= BREAK_AT;
-        break;
-    case 1:                                 // petir: kejang
-        anim = "kx_shock";
-        if (t < 1.2f) { side = sinf(t * 23) * 0.025f; z = 0.35f * anim::ease(t * 5) + sinf(t * 17) * 0.02f; }
-        else { const float k = Sat((t - 1.2f) * 4); z = 0.35f - 1.18f * k * k; pitch = flat * k * k; anim = "KO_shot_front"; }
-        break;
-    case 2:                                 // api: meronta berputar lalu roboh
-        if (t < 1.6f) { anim = "kx_held"; yaw += sinf(t * 5) * 1.2f; side = sinf(t * 4) * 0.25f; }
-        else { const float k = Sat((t - 1.9f) * 2); z = -0.8f * k; pitch = flat * k; anim = "KO_shot_front"; }
-        break;
-    case 3: {                               // lubang hitam: tersedot berputar
-        float suck = Sat((t - 0.5f) / 1.8f);
-        p = Around(V(o.x, o.y, o.z + 1.4f), 1.6f * (1 - suck), t * 2 + suck * suck * 14, -1.4f * (1 - suck));
-        pitch = -suck * 9; roll = suck * suck * 11; yaw += suck * 8;
-        gone = suck >= 1;
-        break; }
-    case 4: {                               // malaikat: ambil ancang-ancang, terbang melingkar, melesat
-        AngelAct a = Angels(t);
-        side = a.pos.x; deep = a.pos.y; z = a.pos.z; roll = a.roll; pitch = a.pitch;
-        anim = t < 0.35f ? "cower" : "kx_fly";
-        gone = t > 3.9f;
-        break; }
-    case 5:                                 // kembang api: meluncur ke langit
-        anim = "kx_shock"; z = 1.6f * t * t; yaw += t * 9; gone = t > 2.1f;
-        break;
-    case 6:                                 // pedang: terhempas telentang
-        if (t < 0.18f) anim = "kx_shock";
-        else { float k = Sat((t - 0.18f) * 4); pitch = flat * k; z = -0.83f * k; anim = "KO_shot_front"; }
-        break;
-    case 7:                                 // es: ditusuk, kesakitan, lalu pecah
-        anim = "kx_shock"; gone = t >= BREAK_AT;
-        break;
-    case 8: {                               // iblis: meronta, direbut, diangkat, dibawa masuk lava
-        DemonAct a = Demons(t);
-        side = a.victim.x; deep = a.victim.y; z = a.victim.z;
-        anim = a.grab < 0.5f ? "kx_demon" : "kx_held";
-        roll = sinf(t * 7) * 0.12f; pitch = -0.2f * a.grab; yaw += sinf(t * 5) * 0.2f;
-        gone = a.dive >= 1;
-        break; }
-    case 9: {                               // UFO: lemas terangkat berputar pelan
-        float lift = Sat((t - 1.0f) / 1.9f);
-        anim = "kx_limp"; z = lift * 4; yaw += lift * 5; roll = sinf(t * 2) * 0.2f * lift;
-        gone = lift >= 1;
-        break; }
-    case 10:                                // meteor: terpental jauh
-        if (t < 0.6f) anim = "kx_shock";
-        else {
-            const float u = t - 0.6f < 1.14f ? t - 0.6f : 1.14f, spin = anim::ease(u / 1.14f);
-            side = u * 3.5f; z = 5 * u - 4.9f * u * u;
-            roll = 6.2832f * spin; pitch = -7.854f * spin;
-            if (u >= 1.14f) { z = -0.7f - 0.13f * Sat((t - 1.74f) * 8); anim = "KO_shot_front"; }
-        }
-        break;
-    case 11:                                // tornado: diputar naik
-        p = Around(V(g.x, g.y, g.z + 1 + t), 0.9f, t * 7, 0);
-        yaw += t * 12; roll = 1.1f; pitch = sinf(t * 5) * 0.8f;
-        break;
-    case 12:                                // palu: goyah, berlutut, lalu rata dengan tanah
-        anim = "cower";
-        if (t >= 2.32f) { const float u = anim::ease((t - 2.32f) * 9); pitch = flat * u; z = -0.88f * u; anim = "KO_shot_front"; }
-        else if (t >= 1.35f) side = sinf((t - 1.35f) * 28) * 0.045f * Sat((1.75f - t) * 3);
-        else if (t >= 0.55f) side = sinf((t - 0.55f) * 28) * 0.035f * Sat((0.95f - t) * 3);
-        break;
-    case 13: {                              // gurita: dililit, diayun, dibanting, ditenggelamkan
-        OctoAct a = Octos(t);
-        side = a.victim.x; deep = a.victim.y; z = a.victim.z;
-        anim = a.held < 1 ? "kx_demon" : "kx_octo";
-        roll = -a.victim.x * 0.5f; pitch = sinf(t * 5) * 0.15f; yaw += sinf(t * 4) * 0.25f;
-        gone = z < -2.3f;
-        break; }
-    case 14:                                // matrix: glitch lalu hilang
-        anim = "kx_shock"; z = t * 0.35f; side = sinf(t * 4) * 0.1f; yaw += t * 3;
-        gone = t > 1.9f;
-        break;
-    default:                                // kuburan: roboh lalu tenggelam ke makam
-        pitch = flat * Sat(t * 3); z = -0.83f * Sat(t * 3) - Sat((t - 1.0f) * 0.8f) * 1.2f; anim = "KO_shot_front";
-        gone = t > 2.3f;
-        break;
-    }
-    if (e.style != 3 && e.style != 11) { p = At(o, side, z); p.x -= g_right.y * deep; p.y += g_right.x * deep; }
+    const Move m = MoveOf(e.style, t, o);
+    Vec3 p = m.p;
+    const float yaw = m.yaw, pitch = m.pitch, roll = m.roll;
+    const char* anim = m.anim;
+    const bool gone = m.gone;
     // samakan dengan skala model efek agar pas di tangan/tentakel
     float sc = g_opt[O_SIZE] / 100.0f * (1 + e.level * 0.08f);
     p = V(o.x + (p.x - o.x) * sc, o.y + (p.y - o.y) * sc, g.z + (p.z - g.z) * sc);
     if (e.style == 0 || e.style == 7) p = o;      // harus pas dengan serpihan tubuhnya
-    {                                       // haluskan perpindahan posisi dan putaran
-        static struct { float age, yaw, pitch, roll; Vec3 p; uintptr_t ped; } sm[6];
-        const int slot = (int)(&e - g_fx);
-        const float step = e.age - sm[slot].age;
-        if (!gone && e.style != 0 && e.style != 7 && sm[slot].ped == e.clone && step > 0 && step < 0.2f) {
-            const float k = 1 - expf(-step * (e.style == 8 || e.style == 13 ? 34.0f : 18.0f));
-            float turn = yaw - sm[slot].yaw;
-            turn -= 6.2831853f * floorf((turn + 3.14159265f) / 6.2831853f);
-            yaw = sm[slot].yaw + turn * k;
-            pitch = sm[slot].pitch + (pitch - sm[slot].pitch) * k;
-            roll = sm[slot].roll + (roll - sm[slot].roll) * k;
-            p = V(sm[slot].p.x + (p.x - sm[slot].p.x) * k, sm[slot].p.y + (p.y - sm[slot].p.y) * k, sm[slot].p.z + (p.z - sm[slot].p.z) * k);
-        }
-        sm[slot].age = e.age; sm[slot].yaw = yaw; sm[slot].pitch = pitch; sm[slot].roll = roll; sm[slot].p = p; sm[slot].ped = e.clone;
-    }
     if (!Perform(e.clone, e.style, t)) Animate(e.clone, anim);    // cadangan bila ped.ifp tidak cocok
     Pose(e.clone, gone ? hidden : p, yaw, pitch, roll);
 }
@@ -1492,305 +1512,6 @@ static void HideCorpse(Effect& e) {
     if (!g_opt[O_HIDE] || !dead || (e.hidden && e.hidden != ped)) ShowPed(e);
     if (g_opt[O_HIDE] && dead && Readable((void*)(ped + 0x1C), 4)) { *(DWORD*)(ped + 0x1C) &= ~0x80u; e.hidden = ped; }
 }
-// ================================================================ lapisan sinematik per efek
-static void Bolt(Vec3 a, Vec3 b, float w, DWORD col, float al, int seed) {      // petir bercabang
-    Vec3 prev = a;
-    for (int i = 1; i <= 11; i++) {
-        const float k = i / 11.0f, j = i < 11 ? 0.34f : 0;
-        const Vec3 p = V(a.x + (b.x - a.x) * k + (Noise(seed, i) - 0.5f) * j * 2, a.y + (b.y - a.y) * k + (Noise(seed + 7, i) - 0.5f) * j * 2,
-                         a.z + (b.z - a.z) * k + (Noise(seed + 13, i) - 0.5f) * j);
-        Line3D(prev, p, w * 3.2f, Col(col, al * 0.3f));
-        Line3D(prev, p, w, Col(0xFFFFFF, al));
-        if (i == 4 || i == 8) {
-            const Vec3 q = V(p.x + (Noise(seed, i + 20) - 0.5f) * 1.8f, p.y + (Noise(seed, i + 30) - 0.5f) * 1.8f, p.z - 0.7f);
-            Line3D(p, q, w * 0.6f, Col(col, al * 0.8f));
-        }
-        prev = p;
-    }
-}
-static void Cracks(const Vec3& g, float len, int n, DWORD col, float al) {       // retakan menyala di tanah
-    for (int i = 0; i < n; i++) {
-        Vec3 prev = V(g.x, g.y, g.z + 0.05f);
-        for (int k = 1; k <= 5; k++) {
-            const float a = i * TAU / n + (Noise(i, k) - 0.5f) * 0.7f;
-            const Vec3 p = Around(g, len * k / 5.0f, a, 0.05f);
-            Line3D(prev, p, 0.06f * (1 - k / 6.0f), Col(col, al));
-            prev = p;
-        }
-    }
-}
-static void Smoke(const Vec3& c, float spread, float size, int n, float t, float rise, DWORD col, float al) {
-    Blend(false);
-    for (int i = 0; i < n; i++) {
-        const float k = fmodf(t * 0.45f + i * 0.618f, 1.0f), a = i * 2.39996f + t * 0.4f;
-        const Vec3 p = Around(c, spread * (0.3f + (i % 5) * 0.18f) * (0.6f + k), a, k * rise);
-        Sprite(p, size * (0.6f + k), Col(col, al * sinf(k * 3.14159f)), TX_SMOKE, a);
-    }
-    Blend(true);
-}
-static void Swirl(const Vec3& c, float r, float height, int n, float t, float speed, float size, DWORD col, float al, int tex) {
-    for (int i = 0; i < n; i++) {
-        const float k = fmodf(t * speed + i / (float)n, 1.0f), a = i * 2.39996f + t * 3 + k * 5;
-        Sprite(Around(c, r * (1 - k * 0.45f), a, k * height), size * (1 - k * 0.6f), Col(col, al * sinf(k * 3.14159f)), tex, a);
-    }
-}
-static void Grand(const Effect& e, float t, DWORD col) {
-    const Vec3 o = e.pos, g = V(o.x, o.y, o.z - 0.98f);
-    const float life = Life(e.style), end = Sat((life - t) * 1.6f);
-    const float q = g_opt[O_QUAL] == 0 ? 0.55f : g_opt[O_QUAL] == 1 ? 1.0f : 1.4f;
-    #define N(x) ((int)((x) * q))
-    switch (e.style) {
-    case 1: {                               // petir: awan badai, sambaran bercabang, listrik merayap
-        const Vec3 sky = V(o.x, o.y, o.z + 4.6f);
-        Smoke(V(sky.x, sky.y, sky.z - 0.3f), 2.0f, 1.3f, N(16), t * 0.6f, 0.5f, 0x1A2040, 0.75f * end * Sat(t * 4));
-        for (int s = 0; s < 6; s++) {
-            const float at = s == 0 ? 0.02f : 0.35f + (s - 1) * 0.3f, u = t - at;
-            if (u < 0 || u > 0.22f) continue;
-            const Vec3 hit = s % 2 ? Around(g, 1.6f, s * 2.1f, 0) : V(o.x, o.y, o.z + 0.3f);
-            Bolt(Around(sky, 1.0f, s * 1.7f, 0), hit, 0.05f, col, 1 - u / 0.22f, s * 31 + (int)(t * 30));
-            Sprite(hit, 1.5f * (1 - u / 0.22f), Col(0xFFFFFF, 1 - u / 0.22f), TX_GLOW, 0);
-        }
-        const float live = Sat((2.6f - t) * 1.5f);
-        for (int i = 0; i < N(7); i++) {     // busur listrik di tanah dan badan
-            const int f = (int)(t * 18) + i * 17;
-            Bolt(Around(g, 0.2f, i * 0.9f, 0.1f), Around(g, 1.2f + Noise(f, i) * 1.4f, i * 0.9f + Noise(i, f), 0.05f), 0.012f, col, live * (Noise(f, 3) > 0.35f ? 0.9f : 0), f);
-        }
-        for (int i = 0; i < 3; i++) Sprite(Around(o, 1.1f, t * 4 + i * 2.094f, 0.3f + sinf(t * 5 + i) * 0.4f), 0.28f, Col(col, live), TX_STAR, t * 6);
-        break; }
-    case 2: {                               // api neraka: tornado api, pilar meletus berurutan, magma retak
-        Cracks(g, 2.8f * Sat(t * 1.5f), 9, 0xFF5010, end * (0.7f + 0.3f * sinf(t * 9)));
-        Swirl(g, 1.25f, 4.2f, N(52), t, 0.85f, 0.55f, 0xFF7010, end, TX_SMOKE);
-        Swirl(g, 0.7f, 3.4f, N(26), t * 1.3f, 1.1f, 0.3f, 0xFFE070, end, TX_GLOW);
-        for (int i = 0; i < 8; i++) {
-            const float u = t - 0.25f - i * 0.1f;
-            if (u < 0 || u > 0.9f) continue;
-            const Vec3 b = Around(g, 2.4f, i * TAU / 8, 0);
-            const float h = 2.6f * sinf(Sat(u / 0.9f) * 3.14159f);
-            Line3D(b, V(b.x, b.y, b.z + h), 0.3f, Col(0xFF4800, 0.65f * end));
-            Line3D(b, V(b.x, b.y, b.z + h * 0.8f), 0.1f, Col(0xFFF0A0, end));
-            Sprite(V(b.x, b.y, b.z + h), 0.5f, Col(0xFF9020, end), TX_SMOKE, u * 9);
-        }
-        Smoke(V(g.x, g.y, g.z + 3.0f), 0.9f, 0.9f, N(10), t, 1.8f, 0x180804, 0.6f * end * Sat(t - 0.5f));
-        const float u = t - 1.6f;
-        if (u > 0 && u < 0.8f) { Sprite(o, 1.5f + u * 4, Col(0xFFA030, 1 - u / 0.8f), TX_GLOW, 0); Ring(V(g.x, g.y, g.z + 0.1f), u * 6, 0.18f, Col(0xFF7010, 1 - u / 0.8f)); }
-        break; }
-    case 3: {                               // lubang hitam: cakram akresi, semburan kutub, supernova
-        const Vec3 c = V(o.x, o.y, o.z + 1.4f);
-        const float on = Sat(t * 2) * (t < 2.45f ? 1 : 0);
-        for (int i = 0; i < N(90) && on > 0; i++) {
-            const float k = fmodf(t * 0.55f + i * 0.0111f, 1.0f), r = 2.7f * (1 - k) + 0.55f, a = i * 0.5f * 6.2832f * 0.5f + t * 2.5f + k * 9 + (i % 2) * 3.14159f;
-            const Vec3 p = Around(c, r, a, cosf(a) * r * 0.22f), tail = Around(c, r * 1.07f, a - 0.22f, cosf(a - 0.22f) * r * 0.23f);
-            Line3D(tail, p, 0.035f, Col(k > 0.7f ? 0xFFE0FF : (i % 3 ? col : 0x50A0FF), k * on));
-        }
-        if (on > 0) {
-            for (int s = -1; s <= 1; s += 2) {
-                Line3D(c, V(c.x, c.y, c.z + s * 3.6f * Sat(t - 0.4f)), 0.2f, Col(col, 0.5f * on));
-                Line3D(c, V(c.x, c.y, c.z + s * 3.0f * Sat(t - 0.4f)), 0.05f, Col(0xFFFFFF, 0.9f * on));
-            }
-            for (int i = 0; i < 3; i++) { const float k = fmodf(t * 1.4f + i / 3.0f, 1.0f); Ring(c, 3.0f * (1 - k), 0.025f, Col(col, k * on)); }
-        }
-        const float u = t - 2.55f;
-        if (u > 0 && u < 0.9f) {
-            const float k = 1 - u / 0.9f;
-            Sprite(c, 1 + u * 7, Col(0xFFFFFF, k * k), TX_GLOW, 0); Sprite(c, 4 * k, Col(col, k), TX_STAR, u * 2);
-            for (int i = 0; i < N(40); i++) { const float z = 1 - 2 * (i + 0.5f) / N(40), r = sqrtf(1 - z * z), a = i * 2.39996f, d = 5.5f * (1 - expf(-u * 4));
-                Line3D(V(c.x + r * cosf(a) * d * 0.7f, c.y + r * sinf(a) * d * 0.7f, c.z + z * d * 0.7f), V(c.x + r * cosf(a) * d, c.y + r * sinf(a) * d, c.z + z * d), 0.04f, Col(i % 2 ? col : 0x80C0FF, k)); }
-        }
-        break; }
-    case 4: {                               // sayap malaikat: sinar surgawi, bulu cahaya, ledakan halo
-        for (int i = 0; i < 6; i++) {
-            const Vec3 b = Around(g, i ? 1.3f : 0, i * 1.2566f + t * 0.35f, 0);
-            const float al = end * Sat(t * 2 - i * 0.12f) * (0.55f + 0.45f * sinf(t * 4 + i));
-            Line3D(b, V(b.x + 0.7f, b.y, b.z + 8), i ? 0.2f : 0.7f, Col(0xFFE9A0, al * (i ? 0.3f : 0.16f)));
-        }
-        Swirl(g, 1.4f, 4.5f, N(36), t, 0.4f, 0.11f, 0xFFF4C0, end, TX_STAR);
-        for (int i = 0; i < N(22); i++) {    // bulu cahaya melayang turun
-            const float k = fmodf(t * 0.35f + i * 0.047f, 1.0f), a = i * 2.4f;
-            const Vec3 p = Around(o, 0.6f + (i % 5) * 0.35f, a + sinf(t * 2 + i) * 0.3f, 3.0f - k * 4.0f);
-            Line3D(p, V(p.x + sinf(t * 3 + i) * 0.18f, p.y, p.z - 0.13f), 0.035f, Col(0xFFFFFF, end * sinf(k * 3.14159f)));
-        }
-        const float u = t - 0.35f, v = t - 2.9f;
-        if (u > 0 && u < 0.7f) { Ring(V(g.x, g.y, g.z + 0.1f), u * 6, 0.16f, Col(0xFFE9A0, 1 - u / 0.7f)); Sprite(o, 2.5f, Col(0xFFFFFF, (1 - u / 0.7f) * 0.6f), TX_GLOW, 0); }
-        if (v > 0 && v < 1) { const Vec3 s = V(o.x, o.y, o.z + 4.8f); Sprite(s, 1 + v * 3, Col(0xFFF0C0, 1 - v), TX_STAR, v); Ring(s, v * 3.5f, 0.1f, Col(0xFFE9A0, 1 - v)); }
-        break; }
-    case 5: {                               // kembang api: roket meluncur, mekar dua lapis, gemerlap jatuh, penutup hati
-        static const DWORD C[6] = { 0xFF4090, 0x40E0FF, 0xFFD840, 0x70FF60, 0xC070FF, 0xFF8030 };
-        for (int b = 0; b < 6; b++) {
-            const float at = 0.15f + b * 0.34f, u = t - at;
-            const Vec3 base = Around(g, 2.2f, b * 2.39996f, 0), top = V(base.x, base.y, base.z + 3.4f + (b % 3) * 0.8f);
-            if (u < 0) {
-                if (u > -0.45f) { const float k = 1 + u / 0.45f, z = base.z + (top.z - base.z) * (1 - (1 - k) * (1 - k));
-                    Line3D(V(base.x, base.y, z - 0.7f), V(base.x, base.y, z), 0.035f, Col(0xFFC060, 0.8f)); Sprite(V(base.x, base.y, z), 0.14f, Col(0xFFFFFF, 1), TX_GLOW, 0); }
-                continue;
-            }
-            if (u > 1.3f) continue;
-            const float d = 2.2f * (1 - expf(-u * 4.5f)), al = Sat(1.3f - u);
-            const int cnt = N(34);
-            if (u < 0.25f) Sprite(top, 1.6f * (1 - u * 4), Col(0xFFFFFF, 1 - u * 4), TX_GLOW, 0);
-            for (int i = 0; i < cnt; i++) {
-                const float z = 1 - 2 * (i + 0.5f) / cnt, r = sqrtf(1 - z * z), a = i * 2.39996f;
-                for (int layer = 0; layer < 2; layer++) {
-                    const float dd = d * (layer ? 0.55f : 1), fall = u * u * 0.9f;
-                    const Vec3 p = V(top.x + r * cosf(a) * dd, top.y + r * sinf(a) * dd, top.z + z * dd - fall);
-                    const Vec3 p0 = V(top.x + r * cosf(a) * dd * 0.82f, top.y + r * sinf(a) * dd * 0.82f, top.z + z * dd * 0.82f - fall * 0.7f);
-                    if (layer) Sprite(p, 0.07f, Col(0xFFFFFF, al * (Noise(i, (int)(t * 20)) > 0.4f ? 1.0f : 0.15f)), TX_STAR, 0);
-                    else Line3D(p0, p, 0.028f, Col(C[b], al));
-                }
-            }
-        }
-        const float u = t - 2.35f;
-        if (u > 0 && u < 1.2f) {
-            const float s = 1.9f * (1 - expf(-u * 5)) / 16.0f, al = Sat(1.2f - u);
-            for (int i = 0; i < N(48); i++) {
-                const float a = i * TAU / N(48), hx = 16 * powf(sinf(a), 3), hz = 13 * cosf(a) - 5 * cosf(2 * a) - 2 * cosf(3 * a) - cosf(4 * a);
-                const Vec3 p = At(V(o.x, o.y, o.z + 3.4f - u * u * 0.4f), hx * s, hz * s);
-                Sprite(p, 0.13f, Col(0xFF3070, al), TX_GLOW, 0); Sprite(p, 0.1f, Col(0xFFFFFF, al * 0.7f), TX_STAR, t * 5 + i);
-            }
-        }
-        break; }
-    case 8: {                               // iblis: gerbang neraka, petir merah, asap, letusan penutup
-        const float open = Sat(t * 2) * Sat((4.3f - t) * 2);
-        Cracks(g, 3.8f * open, 11, 0xFF2808, open);
-        for (int i = 0; i < N(44); i++) {    // dinding api melingkar
-            const float a = i * TAU / N(44), k = fmodf(t * 1.3f + i * 0.37f, 1.0f);
-            Sprite(Around(g, 3.3f, a, k * 1.5f), 0.45f * (1 - k), Col(k < 0.3f ? 0xFFC040 : 0xC01800, open * (1 - k)), TX_SMOKE, a + t * 2);
-        }
-        Smoke(g, 2.4f, 1.1f, N(14), t, 2.4f, 0x140404, 0.55f * open);
-        for (int s = 0; s < 4; s++) {
-            const float at = s < 2 ? 0.4f + s * 0.12f : 1.1f + (s - 2) * 0.1f, u = t - at;
-            if (u < 0 || u > 0.2f) continue;
-            const Vec3 b = Around(g, 2.6f, s * 1.8f + 0.5f, 0);
-            Bolt(V(b.x, b.y, b.z + 6), b, 0.05f, 0xFF2010, 1 - u * 5, s * 41 + (int)(t * 30));
-        }
-        const float u = t - 3.5f;
-        if (u > 0 && u < 0.9f) {
-            const float k = 1 - u / 0.9f;
-            Line3D(g, V(g.x, g.y, g.z + 8 * Sat(u * 5)), 1.2f * k, Col(0xFF3808, 0.7f * k)); Line3D(g, V(g.x, g.y, g.z + 8 * Sat(u * 5)), 0.35f * k, Col(0xFFF0A0, k));
-            Ring(V(g.x, g.y, g.z + 0.1f), u * 8, 0.22f, Col(0xFF6010, k));
-        }
-        break; }
-    case 9: {                               // UFO: cincin pemindai, debu tersedot, lompatan warp
-        const float beam = Sat((t - 0.7f) * 3) * Sat((3.1f - t) * 4);
-        for (int i = 0; i < 5; i++) { const float k = fmodf(t * 1.1f + i * 0.2f, 1.0f); Ring(V(g.x, g.y, g.z + k * 4.2f), 1.45f - k * 0.95f, 0.03f, Col(col, beam * sinf(k * 3.14159f))); }
-        Swirl(g, 1.2f, 4.2f, N(40), t, 0.9f, 0.09f, 0xC0FFE0, beam, TX_STAR);
-        for (int i = 0; i < N(18); i++) { const float a = i * TAU / N(18) + t; Line3D(Around(g, 2.6f, a, 0.06f), Around(g, 1.4f, a + 0.4f, 0.06f), 0.03f, Col(col, beam * 0.8f)); }
-        Smoke(g, 1.8f, 0.5f, N(10), t * 1.5f, 0.3f, 0x506860, 0.4f * beam);
-        const Vec3 ship = V(o.x, o.y, o.z + 4.2f);
-        Sprite(ship, 1.8f, Col(col, 0.3f * Sat(t * 2) * Sat((3.45f - t) * 3) * (0.8f + 0.2f * sinf(t * 30))), TX_GLOW, 0);
-        const float u = t - 3.5f;
-        if (u > 0 && u < 0.6f) { const float k = 1 - u / 0.6f; Sprite(ship, 3.5f * k, Col(0xFFFFFF, k), TX_STAR, 0); Ring(ship, u * 8, 0.14f, Col(col, k)); Line3D(ship, V(ship.x, ship.y, ship.z + 14 * Sat(u * 4)), 0.2f * k, Col(col, k)); }
-        break; }
-    case 10: {                              // meteor: ekor api panjang, jamur ledakan, kawah membara
-        const float hit = 0.6f;
-        if (t < hit) {
-            const float k = 1 - t / hit;
-            const Vec3 p = At(g, 6 * k, 12 * k + 0.2f);
-            for (int i = 0; i < N(30); i++) {
-                const float d = i * 0.035f;
-                const Vec3 s = At(p, d * 6 + (Noise(i, (int)(t * 30)) - 0.5f) * 0.3f, d * 12);
-                Sprite(s, 0.75f * (1 - i / (float)N(30)) + 0.1f, Col(i < 6 ? 0xFFF0A0 : (i < 16 ? 0xFF8010 : 0x902010), 1 - i / (float)N(30)), TX_SMOKE, i + t * 9);
-            }
-            Ring(V(g.x, g.y, g.z + 0.06f), 0.4f + 1.6f * k, 0.05f, Col(0xFF5010, 1 - k));    // bayangan sasaran
-            break;
-        }
-        const float u = t - hit;
-        if (u < 0.5f) { Sprite(o, 2 + u * 8, Col(0xFFFFFF, 1 - u * 2), TX_GLOW, 0); Sprite(o, 4.5f * (1 - u * 2), Col(0xFFB040, 1 - u * 2), TX_STAR, 0.3f); }
-        for (int i = 0; i < 3; i++) { const float k = u - i * 0.13f; if (k > 0 && k < 0.8f) Ring(V(g.x, g.y, g.z + 0.08f + i * 0.2f), k * (8 - i * 1.5f), 0.2f, Col(i ? 0xFF8020 : 0xFFF0C0, 1 - k / 0.8f)); }
-        Cracks(g, 3.6f * Sat(u * 4), 12, 0xFF6010, end);
-        const float up = 1 - expf(-u * 2.2f);
-        for (int i = 0; i < N(34); i++) {    // awan jamur
-            const bool cap = i % 3 != 0;
-            const float a = i * 2.39996f, r = cap ? (0.3f + (i % 7) * 0.2f) * up : 0.3f, z = cap ? 3.6f * up + sinf(i * 1.3f) * 0.35f : (i % 11) * 0.3f * up;
-            const Vec3 p = Around(g, r, a, z);
-            Sprite(p, 0.65f, Col(u < 0.35f ? 0xFFD060 : (u < 0.9f ? 0xC04008 : 0x501808), Sat(2.2f - u) * 0.85f), TX_SMOKE, a + u);
-        }
-        for (int i = 0; i < N(16); i++) {
-            const float a = i * 2.4f, v = 2.5f + (i % 4), k = u < 1.3f ? u : 1.3f;
-            const Vec3 p = Around(g, v * k, a, (4 + (i % 3)) * k - 4.9f * k * k), p0 = Around(g, v * (k - 0.07f), a, (4 + (i % 3)) * (k - 0.07f) - 4.9f * (k - 0.07f) * (k - 0.07f));
-            if (p.z > g.z - 0.1f) { Line3D(p0, p, 0.07f, Col(0xFF9020, end)); Sprite(p, 0.2f, Col(0xFFE080, end), TX_GLOW, 0); }
-        }
-        break; }
-    case 14: {                              // matrix: lantai digital, hujan data, pemindai, badan terurai voxel
-        const float on = Sat(t * 3) * end;
-        for (int i = -4; i <= 4; i++) {
-            Line3D(V(g.x + i * 0.55f, g.y - 2.2f, g.z + 0.05f), V(g.x + i * 0.55f, g.y + 2.2f, g.z + 0.05f), 0.012f, Col(0x20FF60, on * 0.55f));
-            Line3D(V(g.x - 2.2f, g.y + i * 0.55f, g.z + 0.05f), V(g.x + 2.2f, g.y + i * 0.55f, g.z + 0.05f), 0.012f, Col(0x20FF60, on * 0.55f));
-        }
-        for (int c = 0; c < N(30); c++) {
-            const Vec3 b = Around(g, 0.8f + (c % 6) * 0.32f, c * 2.39996f, 0);
-            const float head = 4.5f - fmodf(t * (2.2f + (c % 4) * 0.5f) + c * 0.73f, 4.5f);
-            for (int k = 0; k < 8; k++) {
-                const float z = head + k * 0.15f;
-                if (z > 4.5f) break;
-                const float h = Noise(c * 13 + k, (int)(t * 12)) > 0.5f ? 0.1f : 0.05f;
-                Line3D(V(b.x, b.y, b.z + z), V(b.x, b.y, b.z + z + h), 0.035f, Col(k ? 0x20FF60 : 0xE0FFE8, on * (1 - k / 8.0f)));
-            }
-        }
-        const float scan = Sat((t - 0.2f) / 1.0f);
-        if (t < 1.9f) { const Vec3 s = V(g.x, g.y, g.z + scan * 2.1f); Ring(s, 0.75f, 0.035f, Col(0x80FFA0, 1)); Sprite(s, 0.8f, Col(0x20FF60, 0.35f), TX_GLOW, 0); }
-        const float u = t - 1.2f;
-        if (u > 0 && u < 1.6f)
-            for (int i = 0; i < N(70); i++) {
-                const float bx = (Noise(i, 1) - 0.5f) * 0.7f, bz = Noise(i, 2) * 1.8f, delay = (1.8f - bz) * 0.35f, v = u - delay;
-                if (v < 0) continue;
-                const Vec3 p = At(V(g.x, g.y, g.z + bz + v * v * 2.0f), bx * (1 + v * 2.5f), 0);
-                const float s = 0.045f * Sat(1.2f - v);
-                Line3D(p, V(p.x, p.y, p.z + s * 1.6f), s, Col(i % 4 ? 0x20FF60 : 0xE0FFE8, Sat(1.2f - v)));
-            }
-        break; }
-    case 15: {                              // kuburan: sinar bulan, kabut, arwah berputar, lilin roh
-        const float on = Sat(t * 2) * end;
-        Line3D(V(g.x - 1.5f, g.y, g.z + 8), V(g.x, g.y, g.z), 0.9f, Col(0x8098FF, 0.14f * on));
-        Line3D(V(g.x - 1.5f, g.y, g.z + 8), V(g.x, g.y, g.z), 0.25f, Col(0xC8D8FF, 0.25f * on));
-        Sprite(V(g.x - 1.5f, g.y, g.z + 7.6f), 1.1f, Col(0xD0E0FF, on), TX_GLOW, 0);
-        Smoke(V(g.x, g.y, g.z + 0.05f), 2.6f, 0.8f, N(22), t * 0.7f, 0.35f, 0x7888A8, 0.45f * on);
-        for (int s = 0; s < 4; s++) {       // arwah dengan ekor panjang
-            const float u = t - 0.5f - s * 0.25f;
-            if (u < 0) continue;
-            for (int k = 0; k < 14; k++) {
-                const float v = u - k * 0.035f;
-                if (v < 0) break;
-                const Vec3 p = Around(g, 1.7f - v * 0.35f, s * 1.5708f + v * 3.4f, 0.3f + v * 1.3f);
-                Sprite(p, (k ? 0.22f : 0.34f) * (1 - k / 15.0f), Col(k ? 0x60C8FF : 0xE8FFFF, on * (1 - k / 14.0f)), TX_GLOW, 0);
-            }
-        }
-        for (int i = 0; i < 9; i++) { const float a = i * 0.698f, f = 0.8f + 0.2f * sinf(t * 23 + i * 5);
-            const Vec3 p = Around(g, 2.3f, a, 0.3f); Sprite(p, 0.2f * f, Col(0x50FFB0, on * Sat(t * 4 - i * 0.2f)), TX_SMOKE, t * 3 + i); Sprite(p, 0.07f, Col(0xFFFFFF, on), TX_GLOW, 0); }
-        break; }
-    case 7: {                               // badai es: salju berpusar, kabut beku, ledakan salju
-        const float on = Sat(t * 2) * end;
-        for (int i = 0; i < N(90); i++) {
-            const float k = fmodf(t * 0.35f + i * 0.0111f, 1.0f), a = i * 2.39996f + t * (2.0f + (i % 3) * 0.6f);
-            const float r = 1.2f + (i % 9) * 0.25f;
-            const Vec3 p = Around(g, r, a, 3.6f * (1 - k)), p0 = Around(g, r, a - 0.12f, 3.6f * (1 - k) + 0.05f);
-            Line3D(p0, p, i % 7 ? 0.018f : 0.04f, Col(i % 4 ? 0xFFFFFF : 0x90D8FF, on * sinf(k * 3.14159f)));
-        }
-        Smoke(V(g.x, g.y, g.z + 0.05f), 2.0f, 0.75f, N(14), t, 0.5f, 0xB8E0FF, 0.35f * on);
-        const float u = t - 2.40f;
-        if (u > 0 && u < 0.8f) { Sprite(o, 1.5f + u * 4, Col(0xD8F4FF, 1 - u / 0.8f), TX_GLOW, 0); Ring(V(g.x, g.y, g.z + 0.1f), u * 7, 0.2f, Col(0xC0ECFF, 1 - u / 0.8f)); }
-        break; }
-    }
-    #undef N
-}
-// benda padat tambahan: tangan tengkorak bangkit dari kubur
-static void GraveHands(Mesh& m, float t) {
-    const float g = -0.98f;
-    for (int i = 0; i < 7; i++) {
-        const float a = i * 0.898f + 0.4f, up = Sat((t - 0.2f - i * 0.09f) * 2.4f) * Sat((3.2f - t) * 2), r = 0.85f + (i % 3) * 0.4f;
-        if (up <= 0.02f) continue;
-        const float grab = 0.5f + 0.5f * sinf(t * 6 + i * 2);
-        const P3 base = P(cosf(a) * r, sinf(a) * r, g - 0.1f), inward = Norm(P(-cosf(a), -sinf(a), 0));
-        const P3 wrist = base + inward * (0.16f * up) + P(0, 0, 0.62f * up);
-        Tube(m, base, Mix(base, wrist, 0.5f) - inward * 0.12f, wrist, 0.06f, 0.035f, 0xC8C0A8, 0.3f, 6, 6);
-        for (int f = -2; f <= 1; f++) {
-            const P3 side = Norm(Cross(inward, P(0, 0, 1))) * (f * 0.055f + 0.02f);
-            const P3 mid = wrist + side + inward * 0.05f + P(0, 0, 0.17f * up);
-            Tube(m, wrist, Mix(wrist, mid, 0.5f), mid, 0.024f, 0.017f, 0xD8D0B8, 0.4f, 3, 5);
-            Tube(m, mid, mid + inward * 0.08f + P(0, 0, 0.07f), mid + inward * (0.08f + 0.1f * grab) + side * 0.3f + P(0, 0, 0.09f - 0.08f * grab), 0.018f, 0.005f, 0xD8D0B8, 0.4f, 4, 5);
-        }
-    }
-}
-
 static void DrawWorld(const Effect& e, DWORD col) {
     const float t = e.age * 100.0f / g_opt[O_TIME];
     const float fade = t < 1.6f ? 1 : Sat(1 - (t - 1.6f) / 0.9f);
@@ -1818,7 +1539,6 @@ static void DrawWorld(const Effect& e, DWORD col) {
         }
     }
     DrawModels(e, t);
-    Grand(e, t, col);
     for (int n = 0; n < 3; n++) {           // hantaman besar: satu gelombang tipis di tanah
         const HitAt h = HITS[e.style][n];
         const float u = t - h.t;
@@ -2013,7 +1733,7 @@ static DWORD Hue(float h) {
 }
 static DWORD Tint(DWORD original) {
     if (g_opt[O_COLOR] == 1) return Hue((float)g_opt[O_HUE]);
-    if (g_opt[O_COLOR] == 2) return Hue(fmodf(NowSec() * 100.0f, 360.0f));
+    if (g_opt[O_COLOR] == 2) return Hue(GetTickCount() % 3600 / 10.0f);
     return original;
 }
 static DWORD FxColor(const Effect& e) { return Tint(STYLE_COLOR[e.style]); }
@@ -2144,7 +1864,7 @@ static void DrawBody() {
     Vec3 p;
     if (!mat || !Readable((void*)mat, 0x40) || !EntityPos(me, p)) return;
     const Vec3 right = *(Vec3*)mat, fwd = *(Vec3*)(mat + 0x10), feet = V(p.x, p.y, p.z - 0.96f);
-    const float t = NowSec();
+    const float t = GetTickCount() % 100000 / 1000.0f;
     float len = sqrtf(right.x * right.x + right.y * right.y);
     if (len < 0.1f) return;
     g_right = V(-right.x / len, -right.y / len, 0);          // +y model = punggung karakter
@@ -2228,7 +1948,6 @@ static float g_mx, g_my, g_u = 1;           // posisi kursor dan satuan ukuran
 static bool g_click, g_held;
 static int g_tab;
 
-static bool g_reopen;                       // menu dibuka lagi setelah tes selesai
 static void ShowMenu(bool on) {
     g_menu = on;
     uintptr_t misc = Read<uintptr_t>(g_samp + 0x21A10C);
@@ -2240,7 +1959,7 @@ static void ShowMenu(bool on) {
 }
 static void HandleKeys(bool focus) {
     bool m = Pressed('M', focus);
-    if (m && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) { g_reopen = false; ShowMenu(!g_menu); }
+    if (m && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) ShowMenu(!g_menu);
     if (Pressed(g_testKey, focus)) Test();
 }
 // Ctrl + 1..6 memulai emote; bergerak atau menembak membatalkannya
@@ -2377,6 +2096,35 @@ static void Glow2D(float x, float y, float r, DWORD c, int tex) {
     float q[8] = { x - r, y - r, x + r, y - r, x - r, y + r, x + r, y + r };
     Quad(tex, q, c, 0, 1);
 }
+static float Seconds() {                    // waktu halus untuk gerak hiasan
+    static LARGE_INTEGER freq, start;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) { QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&start); }
+    QueryPerformanceCounter(&now);
+    return (float)((double)(now.QuadPart - start.QuadPart) / (double)freq.QuadPart);
+}
+static GunShape g_shape;                    // bentuk senjata yang sedang dipegang
+static bool g_haveShape;
+static std::vector<P3> g_gunTris;           // salinan segitiganya untuk pratinjau menu
+static uintptr_t g_shapeGeo;
+static void ReadShape(uintptr_t a) {
+    const uintptr_t geo = Read<uintptr_t>(a + 0x18);
+    if (!geo || geo == g_shapeGeo || !Readable((void*)geo, 0x60)) return;
+    const int nt = Read<int>(geo + 0x10), nv = Read<int>(geo + 0x14);
+    const uintptr_t morph = Read<uintptr_t>(geo + 0x5C);
+    if (nv < 3 || nv > 20000 || !Readable((void*)morph, 0x1C)) return;
+    const float* v = (const float*)Read<uintptr_t>(morph + 0x14);
+    if (!v || !Readable(v, (size_t)nv * 12)) return;
+    const unsigned short* idx = (const unsigned short*)Read<uintptr_t>(geo + 0x2C);
+    const bool tris = idx && nt > 0 && nt <= 20000 && Readable(idx, (size_t)nt * 8);
+    if (!GunFromMesh(v, nv, tris ? idx : NULL, tris ? nt : 0, g_shape)) return;
+    g_gunTris.clear();
+    for (int i = 0; tris && i < nt && i < 1500; i++) {
+        if (idx[i * 4] >= nv || idx[i * 4 + 1] >= nv || idx[i * 4 + 2] >= nv) continue;
+        for (int c = 0; c < 3; c++) { const float* q = v + idx[i * 4 + c] * 3; g_gunTris.push_back(P(q[0], q[1], q[2])); }
+    }
+    g_shapeGeo = geo; g_haveShape = true;
+}
 static void PreviewMesh(float cx, float cy, float unit, float midZ, float spin) {
     g_tris.clear();
     float cs = cosf(spin), sn = sinf(spin);
@@ -2406,99 +2154,102 @@ static void Image2D(int tex, float x, float y, float w, float h, float u0, float
     Put(x, y, c, u0, v0); Put(x + w, y, c, u1, v0); Put(x, y + h, c, u0, v1);
     Put(x + w, y, c, u1, v0); Put(x + w, y + h, c, u1, v1); Put(x, y + h, c, u0, v1);
 }
-static void Preview(float x, float y, float w, float h) {
-    const float t = NowSec(), spin = sinf(t * 0.7f) * 0.9f;
-    float cx = x + w / 2, cy = y + h / 2, u = h / 7.0f;
-    Shape(x, y, w, h, g_u * 12, Col(0x0C0E16, 1), Col(0x1E2233, 1));
-    g_mesh.clear();
-    if (g_tab == 1) {                       // pistol bertekstur skin + tembakan
-        const int a = g_opt[O_AURA], k = g_opt[O_WSKIN] ? TX_SKIN1 + g_opt[O_WSKIN] - 1 : TX_WHITE;
-        const bool art = k != TX_WHITE && g_tex[k];
-        const float bob = sinf(t * 2) * h * 0.012f, gx = x + w * 0.14f, gy = y + h * 0.36f + bob;
-        const DWORD steel = Col(art ? 0xFFFFFF : 0x9298AC, 1), dark = Col(art ? 0xB8B8C4 : 0x555B6E, 1);
-        const int tex = art ? k : TX_WHITE;
-        Shadow(gx, gy, w * 0.58f, h * 0.15f, h * 0.04f, u * 0.5f, 0.45f);
-        // gagang miring
-        Use(tex);
-        const float q[4][2] = { { gx + w * 0.02f, gy + h * 0.13f }, { gx + w * 0.19f, gy + h * 0.13f }, { gx - w * 0.04f, gy + h * 0.44f }, { gx + w * 0.11f, gy + h * 0.45f } };
-        Put(q[0][0], q[0][1], dark, 0, 0); Put(q[1][0], q[1][1], dark, 0.35f, 0); Put(q[2][0], q[2][1], dark, 0, 0.8f);
-        Put(q[1][0], q[1][1], dark, 0.35f, 0); Put(q[3][0], q[3][1], dark, 0.35f, 0.8f); Put(q[2][0], q[2][1], dark, 0, 0.8f);
-        Shape(gx + w * 0.17f, gy + h * 0.14f, w * 0.14f, h * 0.11f, h * 0.05f, Col(0x3A4054, 1), Col(0x2A2F40, 1));
-        Shape(gx + w * 0.19f, gy + h * 0.155f, w * 0.10f, h * 0.072f, h * 0.035f, Col(0x12141E, 1), Col(0x12141E, 1));
-        Shape(gx, gy, w * 0.58f, h * 0.15f, h * 0.035f, steel, steel, 1.1f, tex, 0, 0, 1.6f, 0.45f);
-        Shape(gx + w * 0.03f, gy + h * 0.012f, w * 0.52f, h * 0.018f, h * 0.009f, Col(0xFFFFFF, 0.35f), Col(0xFFFFFF, 0.05f));
-        Shape(gx + w * 0.55f, gy + h * 0.04f, w * 0.045f, h * 0.07f, h * 0.015f, Col(0x2A2F40, 1), Col(0x161925, 1));
-        if (a) {
-            const float c = fmodf(t, 0.9f) / 0.9f;
-            const DWORD col = Tint(AURA_COL[a]);
-            const float mx2 = gx + w * 0.6f, my2 = gy + h * 0.075f;
-            Blend(true);
-            if (c < 0.12f) {
-                Glow2D(mx2, my2, h * 0.16f * (1 - c * 4), Col(col, 1), TX_GLOW);
-                Glow2D(mx2, my2, h * 0.07f, Col(0xFFFFFF, 1), TX_GLOW);
-            }
-            if (c < 0.45f) {
-                const float head = mx2 + c * w * 0.6f, tail = head - w * 0.16f * (1 - c);
-                Line2D(tail < mx2 ? mx2 : tail, my2, head < x + w - u ? head : x + w - u, my2, h * 0.008f, Col(col, 1 - c * 2));
-            }
-            Blend(false);
+// senjata 3D berputar: model asli yang sedang dipegang (atau pistol contoh) + skin dan hiasannya
+static void GunPreview(float x, float y, float w, float h) {
+    const float t = Seconds(), spin = sinf(t * 0.6f) * 0.55f, cs = cosf(spin), sn = sinf(spin);
+    GunShape shape;
+    if (g_haveShape) shape = g_shape; else DefaultGun(shape);
+    const float len = shape.x1 - shape.x0, unit = w * 0.72f / len, mx = (shape.x0 + shape.x1) / 2;
+    float lo = 1e9f, hi = -1e9f;
+    for (int i = 0; i < 32; i++) { if (shape.lo[i] < lo) lo = shape.lo[i]; if (shape.hi[i] > hi) hi = shape.hi[i]; }
+    const float mz = (lo + hi) / 2, cx = x + w / 2, cy = y + h / 2;
+    static GunMesh body, metal, glow;
+    body.clear(); metal.clear(); glow.clear();
+    const int skin = g_opt[O_WSKIN] - 1;
+    static const unsigned BASE[6] = { 0x8890A0, 0x2A2830, 0x343A48, 0x70141C, 0x241838, 0xD8DAE6 };
+    const unsigned paint = 0xFF000000u | (skin < 0 ? 0x6A7084 : BASE[skin]);
+    if (g_haveShape && !g_gunTris.empty())
+        for (size_t i = 0; i + 2 < g_gunTris.size(); i += 3) {
+            const P3 n = Norm(Cross(g_gunTris[i + 1] - g_gunTris[i], g_gunTris[i + 2] - g_gunTris[i]));
+            for (int c = 0; c < 3; c++) { const GVert v = { g_gunTris[i + c], n, paint }; body.push_back(v); }
         }
-        return;
+    else {                                  // pistol contoh yang membulat
+        P3 p[9]; float r[9]; unsigned c[9];
+        for (int i = 0; i < 9; i++) { p[i] = P(-0.06f + 0.32f * i / 8, 0, 0.062f); r[i] = i == 0 || i == 8 ? 0.018f : 0.027f; c[i] = paint; }
+        Rod(body, p, r, c, 9, 12);
+        for (int i = 0; i < 9; i++) { p[i] = P(-0.025f - 0.045f * i / 8, 0, 0.055f - 0.13f * i / 8); r[i] = 0.022f; c[i] = Dim(paint & 0xFFFFFF, 0.7f); }
+        Rod(body, p, r, c, 9, 10);
+        Orb(body, P(0.262f, 0, 0.062f), 0.006f, 0.012f, 0.012f, 0xFF101018u);
     }
-    int style = g_opt[O_STYLE] >= STYLES ? ((int)(t / 1.5f)) % STYLES : g_opt[O_STYLE];
-    DWORD col = Tint(STYLE_COLOR[style]);
+    if (skin >= 0 && g_opt[O_SHOT]) GunArt(metal, glow, skin, shape, t);
+    const P3 light = Norm(P(0.3f, -0.6f, 0.75f)), eye = P(mx, -6, 1.4f);
+    g_tris.clear();
+    for (int set = 0; set < 3; set++) {
+        const GunMesh& m = set == 0 ? body : set == 1 ? metal : glow;
+        for (size_t i = 0; i + 2 < m.size(); i += 3) {
+            STri tri;
+            tri.d = 0;
+            for (int c = 0; c < 3; c++) {
+                const P3 q = m[i + c].p - P(mx, 0, mz);
+                const float rx = q.x * cs - q.y * sn, ry = q.x * sn + q.y * cs;
+                tri.x[c] = cx + rx * unit;
+                tri.y[c] = cy - (q.z + ry * 0.3f) * unit;
+                tri.d += ry;
+                GVert lit = m[i + c];       // cahaya ikut berubah saat senjata berputar
+                lit.p = P(q.x * cs - q.y * sn + mx, q.x * sn + q.y * cs, q.z);
+                lit.n = P(lit.n.x * cs - lit.n.y * sn, lit.n.x * sn + lit.n.y * cs, lit.n.z);
+                tri.c[c] = set == 2 ? m[i + c].c : GunLit(lit, light, eye);
+            }
+            if (set == 0) tri.d += 0.006f;   // hiasan di permukaan menang atas badan senjata
+            g_tris.push_back(tri);
+        }
+    }
+    std::sort(g_tris.begin(), g_tris.end(), Farther);
+    for (size_t i = 0; i < g_tris.size(); i++) {
+        const STri& v = g_tris[i];
+        Tri(v.x[0], v.y[0], v.x[1], v.y[1], v.x[2], v.y[2], v.c[0], v.c[1], v.c[2]);
+    }
+}
+// efek kill yang sebenarnya diputar berulang di dalam panel
+static void EffectPreview(float x, float y, float w, float h) {
+    static float clock;
+    static int last = -1;
+    clock += g_fdt;
+    int style = g_opt[O_STYLE];
+    const bool any = style >= STYLES;
+    if (style != last) { last = style; clock = 0; }
+    const int which = any ? (int)(clock / 4.6f) % STYLES : style;
+    const float span = Life(which) + 0.5f, t = fmodf(any ? fmodf(clock, 4.6f) : clock, span);
+    Flush();
+    RECT clip = { (LONG)(x + g_u * 3), (LONG)(y + g_u * 3), (LONG)(x + w - g_u * 3), (LONG)(y + h - g_u * 3) };
+    g_dev->SetScissorRect(&clip);
+    g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+    Effect e = Effect();
+    e.on = true; e.style = which; e.pos = V(0, 0, 0); e.right = V(1, 0, 0);
+    e.age = t * g_opt[O_TIME] / 100.0f;
+    g_pvOn = true; g_pvX = x + w / 2; g_pvY = y + h * 0.66f; g_pvUnit = h / 4.4f * 100.0f / g_opt[O_SIZE];
+    const float detail = g_detail;
+    g_detail = 0.6f;
     Blend(true);
-    Glow2D(cx, cy + h * 0.32f, w * 0.42f, Col(col, 0.45f), TX_GLOW);
+    DrawWorld(e, FxColor(e));
+    g_detail = detail;
+    g_pvOn = false;
     Blend(false);
-    float unit = u, mid = 0;
-    switch (style) {
-    case 0: CrystalScene(g_mesh, fmodf(t, 3.4f), -0.98f, 1); unit = u * 2.0f; mid = 0.1f; break;
-    case 7: IceScene(g_mesh, fmodf(t, 3.4f), -0.98f, 1); unit = u * 1.9f; mid = 0.1f; break;
-    case 4: AngelWings(g_mesh, P(0, 0, 0), 1, sinf(t * 4) * 0.25f); mid = 0.7f; unit = u * 1.2f; break;
-    case 6: Sword(g_mesh, P(0, 0, 0)); mid = 1.6f; unit = u * 1.7f; break;
-    case 8: Demon(g_mesh, P(0, 0, 0), P(-1.3f, -0.6f, 0.2f), P(1.3f, -0.6f, 0.2f), t); mid = 0.6f; unit = u * 1.05f; break;
-    case 9: Ufo(g_mesh, P(0, 0, 0), t); unit = u * 1.5f; break;
-    case 10: Meteor(g_mesh, P(0, 0, 0), 1.2f, t * 2); unit = u * 2; break;
-    case 11: Rocks(t, 14, 1.3f, 2.6f, 0.2f); mid = 0.7f; unit = u * 1.5f; break;
-    case 12: {
-        const float a = Hammers(fmodf(t, 3.2f)).a;
-        const P3 pivot = P(-1.8f, 0, 0.2f);
-        Hammer(g_mesh, pivot + P(cosf(a * 0.75f) * 2.4f, 0, sinf(a * 0.75f) * 2.4f), pivot);
-        mid = 0.9f; unit = u * 1.3f; break; }
-    case 13: Octopus(g_mesh, t, 1); mid = 0.9f; unit = u * 1.3f; break;
-    case 15: Tombstone(g_mesh, 1); mid = 0.8f; unit = u * 2.3f; break;
-    case 3: Ball(g_mesh, P(0, 0, 0), 0.8f, 0.8f, 0.8f, 0x000000, 0, true, 0, 20); unit = u * 1.6f; break;
-    default: break;
-    }
-    PreviewMesh(cx, cy, unit, mid, spin);
-    Blend(true);
-    for (int i = 0; i < 46; i++) {          // partikel khas efek
-        float k = fmodf(t * 0.6f + i * 0.0917f, 1.0f), a = i * 2.4f + t;
-        float px2 = cx + cosf(a) * w * 0.34f * (style == 3 ? 1 - k : 0.4f + k * 0.6f);
-        float py2 = style == 2 || style == 14 ? y + h * (style == 2 ? 0.88f - k * 0.7f : 0.1f + k * 0.8f) : cy + sinf(a) * h * 0.28f * (style == 3 ? 0.4f * (1 - k) : k);
-        if (style == 1) { px2 = cx + sinf(floorf(t * 12) * 3 + i * 7.1f) * w * 0.07f; py2 = y + h * (0.08f + i * 0.018f); }
-        Glow2D(px2, py2, g_u * (style == 2 ? 9 : 4) * (1 - k * 0.6f), Col(col, 1 - k), i % 3 ? TX_GLOW : TX_STAR);
-    }
-    Blend(false);
+    Flush();
+    g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    g_z = 0;
+    Text(STYLE_NAME[which], x + w / 2, y + g_u * 8, g_u * 0.95f, Col(0xC2C7D8, 1));
+}
+static void Preview(float x, float y, float w, float h) {
+    Shape(x, y, w, h, g_u * 12, Col(0x0C0E16, 1), Col(0x1E2233, 1));
+    if (g_tab != 1) { EffectPreview(x, y, w, h); return; }
+    GunPreview(x, y, w, h);
 }
 
 static void DrawMenu(float sw, float sh, bool focus) {
     Mouse(sw, sh, focus);
-    g_u = sh / 480.0f * g_opt[O_MSCALE] / 100.0f;
-    if (g_u * 520 > sw * 0.98f) g_u = sw * 0.98f / 520;
-    if (g_u * 378 > sh * 0.98f) g_u = sh * 0.98f / 378;
+    g_u = sh / 480.0f;
     const float u = g_u, W = u * 520, H = u * 378;
-    {                                       // geser menu lewat tepi atas atau bilah bawah
-        static bool drag;
-        static float dx, dy;
-        const float px = (sw - W) * g_opt[O_MX] / 1000.0f, py = (sh - H) * g_opt[O_MY] / 1000.0f;
-        const bool onSize = Over(px + W / 2 - u * 62, py + H - u * 24, u * 124, u * 22);
-        if (g_click && !onSize && (Over(px, py, W, u * 12) || Over(px, py + H - u * 26, W, u * 26))) { drag = true; dx = g_mx - px; dy = g_my - py; }
-        if (drag && g_held) {
-            if (sw > W + 1) g_opt[O_MX] = (int)(Clamp1((g_mx - dx) / (sw - W)) * 1000);
-            if (sh > H + 1) g_opt[O_MY] = (int)(Clamp1((g_my - dy) / (sh - H)) * 1000);
-        } else if (drag) { drag = false; SaveConfig(); }
-    }
     static float open;
     static DWORD drawn;
     const DWORD now = GetTickCount();
@@ -2506,7 +2257,7 @@ static void DrawMenu(float sw, float sh, bool focus) {
     drawn = now;
     Glide(open, 1, 14);
     g_fade = open;
-    const float X = (sw - W) * g_opt[O_MX] / 1000.0f, Y = (sh - H) * g_opt[O_MY] / 1000.0f + (1 - open) * u * 14;
+    const float X = u * 24 + W < sw ? u * 24 : 0, Y = (sh - H) / 2 + (1 - open) * u * 14;
     Shadow(X, Y, W, H, u * 16, u * 18, 0.55f);
     Shape(X - 1, Y - 1, W + 2, H + 2, u * 16 + 1, Col(0x3A4056, 1), Col(0x22263A, 1));
     Shape(X, Y, W, H, u * 16, Col(0x161925, 0.98f), Col(0x0E1018, 0.98f));
@@ -2527,36 +2278,39 @@ static void DrawMenu(float sw, float sh, bool focus) {
 
     const float lx = X + u * 14, ly = Y + u * 52, lw = u * 290;
     if (g_tab == 0) {
-        for (int i = 0; i <= STYLES; i++) {                 // kartu efek
-            const float cw = u * 82, x = lx + (i % 6) * cw, y = ly + (i / 6) * u * 75, w = u * 78, h = u * 71;
+        for (int i = 0; i <= STYLES; i++) {                 // daftar efek 3 kolom
+            const float x = lx + (i % 3) * u * 98, y = ly + (i / 3) * u * 40, w = u * 94, h = u * 36;
             const bool hover = Over(x, y, w, h), sel = g_opt[O_STYLE] == i;
-            const float grow = Glide(HoverOf(x, y), hover ? 1.0f : 0.0f, 14) * u * 2;
+            const float k2 = Glide(HoverOf(x, y), hover ? 1.0f : 0.0f, 14);
             if (sel) {
-                Shadow(x, y, w, h, u * 9, u * 5, 0.4f);
-                Shape(x - u * 1.5f - grow, y - u * 1.5f - grow, w + u * 3 + grow * 2, h + u * 3 + grow * 2, u * 10, Col(0xFF9058, 1), Col(0xF4602E, 1));
+                Shadow(x, y, w, h, u * 9, u * 4, 0.35f);
+                Shape(x, y, w, h, u * 9, Col(0xFF9058, 1), Col(0xF4602E, 1));
+            } else {
+                const DWORD c = Blend2(Col(UI_CARD, 1), Col(UI_HOVER, 1), k2);
+                Shape(x, y, w, h, u * 9, c, c);
             }
-            Shape(x - grow, y - grow, w + grow * 2, h + grow * 2, u * 9, Col(hover ? UI_HOVER : UI_CARD, 1), Col(0x151822, 1));
             if (g_tex[TX_CARDS])
-                Shape(x + u * 3 - grow, y + u * 3 - grow, w - u * 6 + grow * 2, u * 52 + grow * 2, u * 7,
-                      Col(hover || sel ? 0xFFFFFF : 0xC4C8D4, 1), Col(hover || sel ? 0xFFFFFF : 0xC4C8D4, 1), 1.1f, TX_CARDS,
+                Shape(x + u * 4, y + u * 5, u * 26, u * 26, u * 7, Col(0xFFFFFF, 1), Col(0xFFFFFF, 1), 1.1f, TX_CARDS,
                       (i % 4) * 0.25f, (i / 4) * 0.1875f, (i % 4 + 1) * 0.25f, (i / 4 + 1) * 0.1875f);
             else
-                Shape(x + u * 27, y + u * 16, u * 24, u * 24, u * 12, Col(i < STYLES ? STYLE_COLOR[i] : UI_ACC, 1), Col(i < STYLES ? STYLE_COLOR[i] : UI_ACC, 0.5f));
-            float px = u * 0.85f;
-            if (TextW(STYLE_NAME[i], px) > w - u * 6) px *= (w - u * 6) / TextW(STYLE_NAME[i], px);
-            Text(STYLE_NAME[i], x + w / 2, y + h - u * 10.5f, px, Col(sel || hover ? 0xFFFFFF : 0xC2C7D8, 1));
+                Shape(x + u * 12, y + u * 13, u * 10, u * 10, u * 5, Col(i < STYLES ? STYLE_COLOR[i] : 0xFFFFFF, 1), Col(i < STYLES ? STYLE_COLOR[i] : 0xFFFFFF, 1));
+            float px = u * 0.82f;
+            if (TextW(STYLE_NAME[i], px) > w - u * 37) px *= (w - u * 37) / TextW(STYLE_NAME[i], px);
+            Label(STYLE_NAME[i], x + u * 34, y + h / 2 - px * 3.5f, px, Col(sel || hover ? 0xFFFFFF : 0xC2C7D8, 1));
             if (hover && g_click) g_opt[O_STYLE] = i;
         }
         static const char* MODE0[3] = { "ASLI", "WARNAKU", "PELANGI" };
         for (int i = 0; i < 3; i++)
-            if (Button(MODE0[i], lx + i * u * 62, ly + u * 234, u * 59, u * 22, g_opt[O_COLOR] == i)) g_opt[O_COLOR] = i;
+            if (Button(MODE0[i], lx + i * u * 98, ly + u * 246, u * 94, u * 22, g_opt[O_COLOR] == i)) g_opt[O_COLOR] = i;
+        Toggle("MODE ELEGAN - LEBIH RINGAN", O_CLEAN, lx, ly + u * 276, lw);
+        const float px0 = X + u * 316, pw = W - u * 330;
+        Preview(px0, ly, pw, u * 176);
         int hue0 = g_opt[O_HUE];
-        Slider("WARNA", O_HUE, lx + u * 196, ly + u * 232, u * 140, true);
+        Slider("WARNA", O_HUE, px0, ly + u * 182, pw, true);
         if (hue0 != g_opt[O_HUE]) g_opt[O_COLOR] = 1;
-        Slider("KECERAHAN", O_BRIGHT, lx + u * 354, ly + u * 232, u * 134, false);
-        Toggle("MODE ELEGAN - LEBIH RINGAN", O_CLEAN, lx, ly + u * 264, u * 244);
-        Slider("GETAR", O_SHAKEPWR, lx + u * 260, ly + u * 262, u * 84, false);
-        if (Button("TES SEKARANG", lx + u * 354, ly + u * 260, u * 134, u * 26, true)) { ShowMenu(false); g_fade = 1; Test(); g_reopen = true; return; }
+        Slider("KECERAHAN", O_BRIGHT, px0, ly + u * 210, pw, false);
+        Slider("GETAR", O_SHAKEPWR, px0, ly + u * 238, pw, false);
+        if (Button("TES SEKARANG", px0, ly + u * 268, pw, u * 26, true)) { ShowMenu(false); g_fade = 1; Test(); return; }
     } else if (g_tab == 1) {
         static const char* WNAME[7] = { "ASLI", "DAMASKUS", "EMAS HITAM", "KARBON NEON", "SISIK NAGA", "OBSIDIAN", "MUTIARA EMAS" };
         Label("SKIN SENJATA", lx, ly, u, Col(UI_ACC, 1));
@@ -2570,8 +2324,9 @@ static void DrawMenu(float sw, float sh, bool focus) {
             if (Button(AURA_NAME[i], lx + u * 147, y, u * 143, u * 24, g_opt[O_AURA] == i)) g_opt[O_AURA] = i;
             if (i) Shape(lx + u * 155, y + u * 8, u * 8, u * 8, u * 4, Col(AURA_COL[i], 1), Col(AURA_COL[i], 1));
         }
-        Toggle("HOLOGRAM SENJATA", O_GUN, lx, ly + u * 212, lw);
-        Label("SKIN DAN TEMBAKAN AKTIF SAAT PEGANG SENJATA", lx, ly + u * 240, u * 0.85f, Col(UI_DIM, 1));
+        Toggle("HIASAN 3D DI SENJATA", O_SHOT, lx, ly + u * 208, lw);
+        Toggle("HOLOGRAM SENJATA", O_GUN, lx, ly + u * 230, lw);
+        Label("AKTIF SAAT PEGANG SENJATA", lx, ly + u * 256, u * 0.85f, Col(UI_DIM, 1));
     } else if (g_tab == 4) {
         Label("EFEK BADAN", lx, ly, u, Col(UI_ACC, 1));
         Label("HOLOGRAM SKIN", lx + u * 147, ly, u, Col(UI_ACC, 1));
@@ -2623,28 +2378,13 @@ static void DrawMenu(float sw, float sh, bool focus) {
         Slider("WARNA", O_HUE, rx, ly + u * 196, rw, true);
         if (hue != g_opt[O_HUE]) g_opt[O_COLOR] = 1;
         Slider("KECERAHAN", O_BRIGHT, rx, ly + u * 228, rw, false);
-        if (Button("TES SEKARANG", rx, ly + u * 260, rw, u * 28, true)) { ShowMenu(false); g_fade = 1; Test(); g_reopen = true; return; }
+        if (Button("TES SEKARANG", rx, ly + u * 260, rw, u * 28, true)) { ShowMenu(false); g_fade = 1; Test(); return; }
     }
     Shape(X + u * 14, Y + H - u * 26, W - u * 28, 1, 0, Col(0x2A2F42, 1), Col(0x2A2F42, 1));
     Label("CTRL M - BUKA TUTUP", X + u * 16, Y + H - u * 17, u * 0.85f, Col(UI_DIM, 1));
     if (!g_worldHook) Label("MODE LAYAR", X + u * 150, Y + H - u * 17, u * 0.85f, Col(0xFF6060, 1));
     const char* who = "AUTHOR: VIELLA AKA DHAMAR FROM YK";
     Label(who, X + W - u * 16 - TextW(who, u), Y + H - u * 17, u, Col(UI_ACC, 1));
-    Shape(X + W / 2 - u * 24, Y + u * 4, u * 48, u * 4, u * 2, Col(0x555C74, 1), Col(0x555C74, 1));
-    {
-        const float by = Y + H - u * 22, mid = X + W / 2;
-        char size[24];
-        snprintf(size, sizeof(size), "UKURAN %d", g_opt[O_MSCALE]);
-        Text(size, mid, by + u * 6, u * 0.85f, Col(UI_DIM, 1));
-        int step = 0;
-        if (Button("-", mid - u * 60, by, u * 22, u * 18, false)) step = -10;
-        if (Button("+", mid + u * 38, by, u * 22, u * 18, false)) step = 10;
-        if (step) {
-            const int v = g_opt[O_MSCALE] + step;
-            g_opt[O_MSCALE] = v < 60 ? 60 : v > 130 ? 130 : v;
-            SaveConfig();
-        }
-    }
     // kursor
     Tri(g_mx, g_my, g_mx + u * 12, g_my + u * 9, g_mx + u * 3, g_my + u * 15, Col(0xFFFFFF, 1), Col(UI_ACC, 1), Col(UI_ACC, 1));
     g_fade = 1;
@@ -2702,7 +2442,7 @@ static HRESULT STDMETHODCALLTYPE HookDip(IDirect3DDevice9* d, D3DPRIMITIVETYPE t
         d->GetTexture(0, &old); d->GetPixelShader(&ps); d->GetVertexShader(&vs);
         d->GetTransform(D3DTS_TEXTURE0, &om);
         d->GetTransform(D3DTS_WORLD, &world); d->GetTransform(D3DTS_VIEW, &view);
-        const float t = NowSec(), b = g_opt[O_BRIGHT] / 100.0f, pulse = 0.7f + 0.3f * sinf(t * 2.5f);
+        const float t = GetTickCount() % 100000 / 1000.0f, b = g_opt[O_BRIGHT] / 100.0f, pulse = 0.7f + 0.3f * sinf(t * 2.5f);
         const DWORD val[7] = { glow ? TRUE : FALSE, D3DBLEND_ONE, glow ? (DWORD)D3DBLEND_ONE : (DWORD)D3DBLEND_ZERO, FALSE, D3DCMP_LESSEQUAL, FALSE,
                                Col(Tint(0xFFFFFF), 1) };
         for (int i = 0; i < 7; i++) d->SetRenderState(R2[i], val[i]);
@@ -2783,7 +2523,7 @@ static HRESULT STDMETHODCALLTYPE HookDip(IDirect3DDevice9* d, D3DPRIMITIVETYPE t
 }
 
 static void SetHolo(int kind) {
-    const float t = NowSec(), pulse = 0.5f + 0.5f * sinf(t * 4);
+    const float t = GetTickCount() % 100000 / 1000.0f, pulse = 0.5f + 0.5f * sinf(t * 4);
     float b = g_opt[O_BRIGHT] / 100.0f;
     if (kind == 2) { DWORD c = Tint(0xB040FF); g_holoFill = Col(c, (0.3f + 0.3f * pulse) * b); g_holoWire = Col(0xFF80FF, 0.18f * b); }
     else if (kind == 3) { g_holoFill = Col(Tint(0xFFB020), (0.42f + 0.12f * pulse) * b); g_holoWire = Col(0xFFF0A0, 0.1f * b); }
@@ -2856,6 +2596,7 @@ static void FindTip(uintptr_t a, const float* sphere) {
     known[next % 16] = geo; memcpy(tips[next % 16], g_tip, 12); next++;
 }
 
+static void DrawGunArt();
 static void* __cdecl WeaponCB(void* atomic) {
     AtomicCB_t orig = g_defCB;
     for (int i = 0; i < 32; i++)
@@ -2863,14 +2604,13 @@ static void* __cdecl WeaponCB(void* atomic) {
     void* result = orig ? orig(atomic) : atomic;
     uintptr_t a = (uintptr_t)atomic, me = LocalPed(), obj = Read<uintptr_t>(me + 0x4F4);
     if (!me || !obj || !g_opt[O_ON] || (a != obj && Read<uintptr_t>(a + 0x3C) != obj)) return result;    // bukan senjata kita
-    const int triangles = Read<int>(Read<uintptr_t>(a + 0x18) + 0x10);
-    if (triangles > 0 && triangles < 24) return result;     // kilatan api tembakan: biarkan apa adanya
     uintptr_t frame = Read<uintptr_t>(a + 4);
     if (Readable((void*)(frame + 0x50), 64) && Readable((void*)(a + 0x1C), 16)) {
         memcpy(g_gunM, (void*)(frame + 0x50), 64);              // posisi senjata yang sebenarnya
         memcpy(g_gunSphere, (void*)(a + 0x1C), 16);
         g_gunSeen = GetTickCount();
         FindTip(a, g_gunSphere);
+        ReadShape(a);
     }
     if (!orig || !g_dip) return result;
     if (g_opt[O_WSKIN] && g_tex[TX_SKIN1 + g_opt[O_WSKIN] - 1]) {
@@ -2883,6 +2623,7 @@ static void* __cdecl WeaponCB(void* atomic) {
         g_holo = 1; orig(atomic);
         g_holo = 0;
     }
+    if (g_opt[O_WSKIN] && g_opt[O_SHOT] && g_haveShape) DrawGunArt();
     return result;
 }
 static void WrapAtomic(uintptr_t a) {
@@ -2963,6 +2704,75 @@ static bool SaveState(IDirect3DDevice9* dev) {
     if (!g_state) return SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL, &g_state));
     return SUCCEEDED(g_state->Capture());
 }
+struct LVtx { float x, y, z; DWORD c; };
+// digambar GPU dalam ruang senjata, dengan kamera game saat itu: menempel dan tidak pernah tertinggal
+static void DrawGunArt() {
+    IDirect3DDevice9* d = g_mainDev;
+    if (!d || !SaveState(d)) return;
+    static GunMesh metal, glow;
+    static std::vector<LVtx> out;
+    metal.clear(); glow.clear();
+    GunArt(metal, glow, g_opt[O_WSKIN] - 1, g_shape, Seconds());
+    D3DMATRIX world, view, inv;
+    memset(&world, 0, sizeof(world));
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 3; c++) world.m[r][c] = g_gunM[r * 4 + c];
+    world._44 = 1;
+    d->GetTransform(D3DTS_VIEW, &view);
+    if (!InvertAffine(Mul(world, view), inv)) return;
+    const P3 eye = P(inv._41, inv._42, inv._43);
+    const P3 sun = Norm(P(0.35f, 0.3f, 0.9f));       // arah matahari di dunia -> ruang senjata
+    const P3 light = Norm(P(Dot(sun, P(world._11, world._12, world._13)), Dot(sun, P(world._21, world._22, world._23)), Dot(sun, P(world._31, world._32, world._33))));
+    IDirect3DVertexBuffer9* stream = NULL;
+    UINT offset = 0, stride = 0;
+    d->GetStreamSource(0, &stream, &offset, &stride);
+    d->SetPixelShader(NULL); d->SetVertexShader(NULL); d->SetTexture(0, NULL);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+    d->SetTransform(D3DTS_WORLD, &world);
+    d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    d->SetRenderState(D3DRS_ZENABLE, TRUE);
+    d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    d->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    d->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+    d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    out.resize(metal.size());
+    for (size_t i = 0; i < metal.size(); i++) {
+        const LVtx v = { metal[i].p.x, metal[i].p.y, metal[i].p.z, GunLit(metal[i], light, eye) };
+        out[i] = v;
+    }
+    if (!out.empty()) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)out.size() / 3, &out[0], sizeof(LVtx));
+    const float bright = g_opt[O_BRIGHT] / 100.0f;
+    out.resize(glow.size());
+    for (size_t i = 0; i < glow.size(); i++) {      // inti menyala + lapisan cahaya lembut di luarnya
+        const LVtx v = { glow[i].p.x, glow[i].p.y, glow[i].p.z, Dim(glow[i].c & 0xFFFFFF, bright) };
+        out[i] = v;
+    }
+    if (!out.empty()) {
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)out.size() / 3, &out[0], sizeof(LVtx));
+        for (size_t i = 0; i < glow.size(); i++) {
+            const P3 q = glow[i].p + glow[i].n * 0.0045f;
+            const LVtx v = { q.x, q.y, q.z, Dim(glow[i].c & 0xFFFFFF, bright * 0.28f) };
+            out[i] = v;
+        }
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+        d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+        d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)out.size() / 3, &out[0], sizeof(LVtx));
+    }
+    g_state->Apply();
+    d->SetStreamSource(0, stream, offset, stride);      // DrawPrimitiveUP mengosongkannya
+    if (stream) stream->Release();
+}
 
 static IDirect3DTexture9* g_shakeTex;       // D3DPOOL_DEFAULT: wajib dilepas saat Reset
 static float ShakeAmount() {
@@ -2996,7 +2806,7 @@ static void Shake(IDirect3DDevice9* dev, IDirect3DSurface9* back, float sw, floa
     const bool ok = SUCCEEDED(dev->StretchRect(back, NULL, copy, NULL, D3DTEXF_NONE));
     copy->Release();
     if (!ok || FAILED(dev->BeginScene())) return;
-    const float px = amp * sh * 0.022f, t = NowSec();
+    const float px = amp * sh * 0.022f, t = GetTickCount() % 100000 / 1000.0f;
     const float ox = sinf(t * 71) * px * 0.6f, oy = sinf(t * 57 + 1) * px, mx = px * 1.3f, my = mx * sh / sw;
     const float x0 = -mx + ox - 0.5f, y0 = -my + oy - 0.5f, x1 = sw + mx + ox - 0.5f, y1 = sh + my + oy - 0.5f;
     const Vtx q[4] = { { x0, y0, 0, 1, 0xFFFFFFFF, 0, 0 }, { x1, y0, 0, 1, 0xFFFFFFFF, 1, 0 },
@@ -3122,7 +2932,6 @@ static void Render(IDirect3DDevice9* dev) {
         if (g_fx[i].age > Life(g_fx[i].style) * g_opt[O_TIME] / 100.0f) { Release(g_fx[i]); g_fx[i].on = false; } else any = true;
     }
     UpdateNative();
-    if (g_reopen && !any && !g_menu) { g_reopen = false; ShowMenu(true); }
     if (!any && !g_menu && !(AuraReady() && !g_worldHook)) return;
 
     if (!MakeTextures(dev)) return;
